@@ -141,25 +141,32 @@ def main():
     pubs["date"] = pd.to_datetime(pubs["retraction_date"], errors="coerce")
     pubs["date"] = pubs["date"].fillna(pd.to_datetime(pubs["pub_year"], format="%Y", errors="coerce"))
 
-    with st.sidebar:
-        st.header("Add article")
-        raw = st.text_input("MDPI URL or DOI", placeholder="https://www.mdpi.com/1660-4601/23/12/1476")
+    left, right = st.columns([2, 1])
+    with left:
+        st.header("Order")
+        order_name = st.checkbox("Order by name (A–Z)")
+        order_date = st.checkbox("Order by date (newest first)")
+    with right:
+        raw = st.text_input("Add article MDPI URL or DOI",
+                            placeholder="https://www.mdpi.com/1660-4601/23/12/1476")
         if st.button("Validate / add"):
+            doi = None
             m = MDPI_DOI_RE.search(raw)
-            if not m:
-                st.error("No DOI 10.3390/... found in the input.")
-            else:
+            if m:
                 doi = m.group(0).lower().rstrip(".,);")
+            else:
+                mu = re.search(r"mdpi\.com/([^\s\"'<>?#]+)", raw, re.IGNORECASE)
+                if mu:
+                    doi = ("10.3390/" + mu.group(1)).lower().rstrip(".,);")
+            if not doi:
+                st.error("No DOI 10.3390/... or mdpi.com URL found in the input.")
+            else:
                 con = connect(DEFAULT_DB)
                 upsert_article(con, doi, mdpi_url=f"https://www.mdpi.com/{doi.split('/', 1)[1]}")
                 con.close()
                 st.cache_data.clear()
                 st.success(f"Added {doi} (label=green until the pipeline runs)")
                 st.rerun()
-
-        st.header("Order")
-        order_name = st.checkbox("Order by name (A–Z)")
-        order_date = st.checkbox("Order by date (newest first)")
 
     # apply ordering (Streamlit reruns this whole script on every widget change)
     df = pubs

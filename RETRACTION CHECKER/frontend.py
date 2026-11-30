@@ -8,7 +8,6 @@ fetched by the pipeline and cached in meta_cache; this app only queries the DB.
 Boards (per README, top to bottom):
   Board 1 — publications labeled red or orange (retracted article / retracted
             citation).
-  Board 2 — all publications.
   Rows show, in order: label, title, author/s, date of publication, DOI, link.
 Below the boards: pipeline results (all MDPI retractions found by
 check_retraction.py, prefix 10.3390).
@@ -177,7 +176,6 @@ def main():
 
     st.markdown("---")
     board(flagged, "Board 1 — flagged publications (red/orange)")
-    board(df, "Board 2 — all publications")
 
     st.markdown("---")
     st.subheader("Pipeline results — MDPI retractions, all journals (Crossref, prefix 10.3390)")

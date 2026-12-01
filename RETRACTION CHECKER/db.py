@@ -150,6 +150,25 @@ def load_retractions_csv(con, csv_path):
     return n
 
 
+def upsert_bibliography(con, article_doi, refs):
+    """Replace the reference list of an article.
+
+    refs: iterable of dicts with keys ref_index, ref_doi, ref_title,
+    ref_authors, ref_year. The article DOI is stored on every row
+    (article_doi) so the connection to the article is never lost; each
+    reference keeps its own DOI (ref_doi, lowercase) as the reference code.
+    """
+    with con:
+        con.execute("DELETE FROM bibliography WHERE article_doi = ?", (article_doi.lower(),))
+        for r in refs:
+            con.execute(
+                "INSERT INTO bibliography (article_doi, ref_index, ref_doi, ref_title, ref_authors, ref_year) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (article_doi.lower(), int(r["ref_index"]), (r.get("ref_doi") or "").lower(),
+                 r.get("ref_title", ""), r.get("ref_authors", ""), r.get("ref_year", "")),
+            )
+
+
 def upsert_meta_cache(con, doi, raw_json):
     """Cache a raw Crossref "message" object for a DOI (TTL via fetched_at)."""
     with con:

@@ -7,7 +7,9 @@ fetched by the pipeline and cached in meta_cache; this app only queries the DB.
 
 Boards (per README, top to bottom):
   Board 1 — publications labeled red or orange (retracted article / retracted
-            citation).
+            citation). Orange rows also show the retracted citation title(s);
+            the "retracted article" column links to the retracted paper's page
+            on Crossref (https://doi.org/<ref DOI>).
   Rows show, in order: label, title, author/s, date of publication, DOI, link.
 Below the boards: pipeline results (all MDPI retractions found by
 check_retraction.py, prefix 10.3390).
@@ -61,6 +63,12 @@ def load_publications(db_path):
                     WHERE b.article_doi = a.doi)
                THEN 'orange' ELSE a.label END AS label,
                a.label_note, a.last_checked, a.mdpi_url,
+               (SELECT GROUP_CONCAT(b.ref_title, ' | ')
+                  FROM bibliography b JOIN retractions r ON r.retracted_doi = b.ref_doi
+                 WHERE b.article_doi = a.doi) AS retracted_refs,
+               (SELECT 'https://doi.org/' || b.ref_doi
+                  FROM bibliography b JOIN retractions r ON r.retracted_doi = b.ref_doi
+                 WHERE b.article_doi = a.doi ORDER BY b.ref_index LIMIT 1) AS retracted_ref_link,
                json_extract(c.raw_json, '$.title[0]') AS title,
                json_extract(c.raw_json, '$.container-title[0]') AS journal,
                CAST(json_extract(c.raw_json, '$.issued.date-parts[0][0]') AS TEXT) AS pub_year,
@@ -122,12 +130,20 @@ def board(df, title):
     if df.empty:
         st.info("Nothing here yet.")
         return
-    show = df[BOARD_COLS + [c for c in ("journal", "retraction_date", "label_note") if c in df]]
+    extra = [c for c in ("journal", "retraction_date", "label_note", "retracted_refs", "retracted_ref_link")
+             if c in df]
+    show = df[BOARD_COLS + extra].rename(columns={
+        "retracted_refs": "retracted citation(s)",
+        "retracted_ref_link": "retracted article",
+    })
     st.dataframe(
         show.style.map(style_label, subset=["label"]),
         use_container_width=True,
         hide_index=True,
-        column_config={"link": st.column_config.LinkColumn("link")},
+        column_config={
+            "link": st.column_config.LinkColumn("link"),
+            "retracted article": st.column_config.LinkColumn("retracted article"),
+        },
     )
 
 

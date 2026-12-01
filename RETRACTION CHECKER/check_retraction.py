@@ -49,10 +49,14 @@ def parts_to_date(obj):
         return None
 
 
-def get(session, params, retries=5):
-    """GET with simple backoff on rate limits / server errors."""
+def get(session, params, retries=10):
+    """GET with simple backoff on rate limits / server errors / dropped connections."""
     for attempt in range(retries):
-        r = session.get(API, params=params, timeout=90)
+        try:
+            r = session.get(API, params=params, timeout=90)
+        except (requests.exceptions.ConnectionError, requests.exceptions.Timeout):
+            time.sleep(2 ** attempt)
+            continue
         if r.status_code in (429, 500, 502, 503, 504):
             time.sleep(2 ** attempt)
             continue

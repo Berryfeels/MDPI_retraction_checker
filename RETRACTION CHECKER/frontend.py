@@ -14,17 +14,30 @@ Boards (per README, top to bottom):
 Below the boards: pipeline results (all MDPI retractions found by
 check_retraction.py, prefix 10.3390).
 
-Run:  streamlit run frontend.py
+Run:  streamlit run frontend.py                                  # uses validate.db
+      streamlit run frontend.py -- --db ijerph_full_check.db     # full-journal results
+      VALIDATE_DB=ijerph_full_check.db streamlit run frontend.py # env var instead
 """
 import json
+import os
 import re
+import sys
 
 import pandas as pd
 import streamlit as st
 
 from db import DEFAULT_DB, connect, init_db, upsert_article
 
-init_db(DEFAULT_DB)
+
+def _db_path():
+    args = sys.argv[1:]
+    if "--db" in args:
+        return args[args.index("--db") + 1]
+    return os.environ.get("VALIDATE_DB", DEFAULT_DB)
+
+
+DB_PATH = _db_path()
+init_db(DB_PATH)
 
 MDPI_DOI_RE = re.compile(r"10\.3390/[^\s\"'<>]+", re.IGNORECASE)
 
@@ -51,12 +64,15 @@ def load_publications(db_path):
         FROM retractions r
         LEFT JOIN meta_cache c ON c.doi = r.retracted_doi
         LEFT JOIN articles a ON a.doi = r.retracted_doi
+        WHERE r.retracted_doi LIKE '10.3390/%'
+          AND r.retracted_doi NOT IN (SELECT doi FROM articles)
         """,
         con,
     )
     others = pd.read_sql_query(
         """
-        SELECT a.doi, CASE WHEN EXISTS(
+        SELECT a.doi, CASE WHEN a.doi IN (SELECT retracted_doi FROM retractions) THEN 'red'
+                          WHEN EXISTS(
                    SELECT 1 FROM bibliography b JOIN retractions r
                      ON r.retracted_doi = b.ref_doi
                     WHERE b.article_doi = a.doi)
@@ -65,6 +81,9 @@ def load_publications(db_path):
                (SELECT GROUP_CONCAT(b.ref_title, ' | ')
                   FROM bibliography b JOIN retractions r ON r.retracted_doi = b.ref_doi
                  WHERE b.article_doi = a.doi) AS retracted_refs,
+               (SELECT GROUP_CONCAT(b.reason, ' | ')
+                  FROM bibliography b JOIN retractions r ON r.retracted_doi = b.ref_doi
+                 WHERE b.article_doi = a.doi AND b.reason <> '') AS retracted_reasons,
                (SELECT 'https://doi.org/' || b.ref_doi
                   FROM bibliography b JOIN retractions r ON r.retracted_doi = b.ref_doi
                  WHERE b.article_doi = a.doi ORDER BY b.ref_index LIMIT 1) AS retracted_ref_link,
@@ -74,7 +93,6 @@ def load_publications(db_path):
                c.raw_json
         FROM articles a
         LEFT JOIN meta_cache c ON c.doi = a.doi
-        WHERE a.doi NOT IN (SELECT retracted_doi FROM retractions)
         """,
         con,
     )
@@ -107,7 +125,8 @@ def load_retractions(db_path):
     df = pd.read_sql_query(
         "SELECT retracted_doi, notice_doi, type, retraction_date, source, title, "
         "journal, year, reason, rw_url, fetched_at "
-        "FROM retractions ORDER BY retraction_date DESC",
+        "FROM retractions WHERE retracted_doi LIKE '10.3390/%' "
+        "ORDER BY retraction_date DESC",
         con,
     )
     con.close()
@@ -129,10 +148,12 @@ def board(df, title):
     if df.empty:
         st.info("Nothing here yet.")
         return
-    extra = [c for c in ("journal", "retraction_date", "label_note", "retracted_refs", "retracted_ref_link")
+    extra = [c for c in ("journal", "retraction_date", "label_note", "retracted_refs",
+                         "retracted_reasons", "retracted_ref_link")
              if c in df]
     show = df[BOARD_COLS + extra].rename(columns={
         "retracted_refs": "retracted citation(s)",
+        "retracted_reasons": "retraction reason(s)",
         "retracted_ref_link": "retracted article",
     })
     st.dataframe(
@@ -150,8 +171,8 @@ def main():
     st.set_page_config(page_title="MDPI ValidateArticle", layout="wide")
     st.title("MDPI article validation")
 
-    pubs = load_publications(DEFAULT_DB)
-    retractions = load_retractions(DEFAULT_DB)
+    pubs = load_publications(DB_PATH)
+    retractions = load_retractions(DB_PATH)
     # unified date for filtering/sorting: retraction date when present, else pub year
     pubs["date"] = pd.to_datetime(pubs["retraction_date"], errors="coerce")
     pubs["date"] = pubs["date"].fillna(pd.to_datetime(pubs["pub_year"], format="%Y", errors="coerce"))
@@ -176,7 +197,7 @@ def main():
             if not doi:
                 st.error("No DOI 10.3390/... or mdpi.com URL found in the input.")
             else:
-                con = connect(DEFAULT_DB)
+                con = connect(DB_PATH)
                 upsert_article(con, doi, mdpi_url=f"https://www.mdpi.com/{doi.split('/', 1)[1]}")
                 con.close()
                 st.cache_data.clear()

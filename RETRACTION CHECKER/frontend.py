@@ -24,18 +24,26 @@ Run:  streamlit run frontend.py                                  # uses ijerph_f
 """
 import os
 import sys
+from pathlib import Path
 
 import pandas as pd
 import streamlit as st
 
-from db import DEFAULT_DB, connect, init_db
+from db import connect, init_db
 
 
 def _db_path():
     args = sys.argv[1:]
     if "--db" in args:
         return args[args.index("--db") + 1]
-    return os.environ.get("VALIDATE_DB", DEFAULT_DB)
+    if os.environ.get("VALIDATE_DB"):
+        return os.environ["VALIDATE_DB"]
+    here = Path(__file__).resolve().parent
+    full = here / "ijerph_full_check.db"
+    if full.exists():
+        return str(full)
+    # deployed (e.g. Streamlit Cloud): only the slim DB is in the repo
+    return str(here / "ijerph_slim.db")
 
 
 DB_PATH = _db_path()
@@ -118,8 +126,6 @@ def main():
     c2.metric("With retracted bibliography", flagged)
     c3.metric("Retracted citations found", hits)
 
-    st.markdown("---")
-    board(df, "Board 1 — articles citing retracted papers")
 
     st.markdown("---")
     st.subheader("Retracted citations by year of retraction")
@@ -131,6 +137,8 @@ def main():
     else:
         st.bar_chart(by_year)
 
+    st.markdown("---")
+    board(df, "Articles citing retracted papers")
 
 if __name__ == "__main__":
     main()

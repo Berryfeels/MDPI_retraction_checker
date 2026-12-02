@@ -91,6 +91,10 @@ def init_db(path=DEFAULT_DB):
     con = connect(path)
     with con:
         con.executescript(SCHEMA)
+        # migration: bibliography.reason (filled from the Retraction Watch CSV)
+        cols = {r[1] for r in con.execute("PRAGMA table_info(bibliography)")}
+        if "reason" not in cols:
+            con.execute("ALTER TABLE bibliography ADD COLUMN reason TEXT NOT NULL DEFAULT ''")
     con.close()
     return path
 
@@ -162,10 +166,11 @@ def upsert_bibliography(con, article_doi, refs):
         con.execute("DELETE FROM bibliography WHERE article_doi = ?", (article_doi.lower(),))
         for r in refs:
             con.execute(
-                "INSERT INTO bibliography (article_doi, ref_index, ref_doi, ref_title, ref_authors, ref_year) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT INTO bibliography (article_doi, ref_index, ref_doi, ref_title, ref_authors, ref_year, reason) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (article_doi.lower(), int(r["ref_index"]), (r.get("ref_doi") or "").lower(),
-                 r.get("ref_title", ""), r.get("ref_authors", ""), r.get("ref_year", "")),
+                 r.get("ref_title", ""), r.get("ref_authors", ""), r.get("ref_year", ""),
+                 r.get("reason", "")),
             )
 
 

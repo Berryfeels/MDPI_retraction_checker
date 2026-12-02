@@ -7,7 +7,9 @@ fetched by the pipeline and cached in meta_cache; this app only queries the DB.
 
 Boards (per README, top to bottom):
   Board 1 — publications labeled red or orange (retracted article / retracted
-            citation). Orange rows also show the retracted citation title(s);
+            citation). A publication that is itself retracted AND cites retracted
+            work is labeled red (red wins over orange) and appears exactly once.
+            Orange rows also show the retracted citation title(s);
             the "retracted article" column links to the retracted paper's page
             on Crossref (https://doi.org/<ref DOI>).
   Rows show, in order: label, title, author/s, date of publication, DOI, link.
@@ -61,10 +63,16 @@ def load_publications(db_path):
                COALESCE(NULLIF(r.journal, ''), json_extract(c.raw_json, '$.container-title[0]')) AS journal,
                CAST(COALESCE(NULLIF(r.year, ''), json_extract(c.raw_json, '$.issued.date-parts[0][0]')) AS TEXT) AS pub_year,
                c.raw_json
-        FROM retractions r
+        FROM (
+            SELECT *, ROW_NUMBER() OVER (
+                PARTITION BY retracted_doi ORDER BY retraction_date DESC
+            ) AS rn
+            FROM retractions
+            WHERE retracted_doi LIKE '10.3390/%'
+        ) r
         LEFT JOIN meta_cache c ON c.doi = r.retracted_doi
         LEFT JOIN articles a ON a.doi = r.retracted_doi
-        WHERE r.retracted_doi LIKE '10.3390/%'
+        WHERE r.rn = 1
           AND r.retracted_doi NOT IN (SELECT doi FROM articles)
         """,
         con,
@@ -90,14 +98,21 @@ def load_publications(db_path):
                json_extract(c.raw_json, '$.title[0]') AS title,
                json_extract(c.raw_json, '$.container-title[0]') AS journal,
                CAST(json_extract(c.raw_json, '$.issued.date-parts[0][0]') AS TEXT) AS pub_year,
+               rd.retraction_date,
                c.raw_json
         FROM articles a
         LEFT JOIN meta_cache c ON c.doi = a.doi
+        LEFT JOIN (SELECT retracted_doi, MAX(retraction_date) AS retraction_date
+                     FROM retractions GROUP BY retracted_doi) rd
+          ON rd.retracted_doi = a.doi
         """,
         con,
     )
     con.close()
     df = pd.concat([red, others], ignore_index=True)
+    # guarantee: one row per DOI — an article that is both retracted and has
+    # retracted citations is labeled red (CASE above) and shown only once
+    df = df.drop_duplicates(subset=["doi"], keep="first")
     if df.empty:
         return df
     df["authors"] = df["raw_json"].map(_authors_from_raw)

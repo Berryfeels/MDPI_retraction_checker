@@ -11,7 +11,7 @@ Crossref stays the source of truth and is queried by the pipeline; this DB
 stores only what the dashboard needs:
 
   - articles       : non-retracted articles with flattened display fields
-                     (doi, title, authors, pub_year, language)
+                     (doi, title, authors, pub_year)
   - retracted_refs : the hits — retracted references found in an article's
                      bibliography (ref DOI/title + retraction date + reason)
   - bibliography   : staging table with the full reference list of tracked
@@ -37,7 +37,6 @@ CREATE TABLE IF NOT EXISTS articles (
     title        TEXT NOT NULL DEFAULT '',
     authors      TEXT NOT NULL DEFAULT '',
     pub_year     TEXT NOT NULL DEFAULT '',
-    language     TEXT NOT NULL DEFAULT '',
     last_checked TEXT NOT NULL DEFAULT '',   -- ISO date of last bibliography check
     created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
 );
@@ -114,20 +113,19 @@ def format_authors(author_list):
     )
 
 
-def upsert_article(con, doi, title="", authors="", pub_year="", language="", last_checked=""):
+def upsert_article(con, doi, title="", authors="", pub_year="", last_checked=""):
     """Insert/update an article. Empty fields never overwrite existing ones."""
     doi = doi.lower()
     with con:
         con.execute(
-            """INSERT INTO articles (doi, title, authors, pub_year, language, last_checked)
-               VALUES (?, ?, ?, ?, ?, ?)
+            """INSERT INTO articles (doi, title, authors, pub_year, last_checked)
+               VALUES (?, ?, ?, ?, ?)
                ON CONFLICT(doi) DO UPDATE SET
                    title        = COALESCE(NULLIF(excluded.title, ''), articles.title),
                    authors      = COALESCE(NULLIF(excluded.authors, ''), articles.authors),
                    pub_year     = COALESCE(NULLIF(excluded.pub_year, ''), articles.pub_year),
-                   language     = COALESCE(NULLIF(excluded.language, ''), articles.language),
                    last_checked = COALESCE(NULLIF(excluded.last_checked, ''), articles.last_checked)""",
-            (doi, title, authors, str(pub_year), language, last_checked),
+            (doi, title, authors, str(pub_year), last_checked),
         )
 
 

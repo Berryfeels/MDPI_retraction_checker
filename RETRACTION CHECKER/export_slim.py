@@ -5,7 +5,7 @@ Export a GitHub-sized slim DB from a working DB.
 Keeps ONLY what the dashboard shows — no raw JSON, no staging bibliography,
 no retraction lookup table:
 
-  articles(doi, title, authors, pub_year, language)
+  articles(doi, title, authors, pub_year)
   retracted_refs(article_doi, ref_index, ref_doi, ref_title, retraction_date, reason)
 
 Usage:
@@ -24,8 +24,7 @@ CREATE TABLE articles (
     doi      TEXT PRIMARY KEY,
     title    TEXT NOT NULL DEFAULT '',
     authors  TEXT NOT NULL DEFAULT '',
-    pub_year TEXT NOT NULL DEFAULT '',
-    language TEXT NOT NULL DEFAULT ''
+    pub_year TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE retracted_refs (
     article_doi     TEXT NOT NULL,               -- the article citing it
@@ -54,9 +53,9 @@ def main():
 
     with out:
         out.executemany(
-            "INSERT INTO articles (doi, title, authors, pub_year, language) VALUES (?, ?, ?, ?, ?)",
-            ((r["doi"], r["title"], r["authors"], r["pub_year"], r["language"])
-             for r in src.execute("SELECT doi, title, authors, pub_year, language FROM articles")),
+            "INSERT INTO articles (doi, title, authors, pub_year) VALUES (?, ?, ?, ?)",
+            ((r["doi"], r["title"], r["authors"], r["pub_year"])
+             for r in src.execute("SELECT doi, title, authors, pub_year FROM articles")),
         )
         out.executemany(
             "INSERT INTO retracted_refs (article_doi, ref_index, ref_doi, ref_title, retraction_date, reason) "

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
 Retrieve the bibliography (reference list) of each tracked article, store the
-article's display fields (title, authors, year, language) flattened in the
-articles table, and stage the reference list in the bibliography table for
+article's display fields (title, authors, year) flattened in the articles
+table, and stage the reference list in the bibliography table for
 check_bibliography.py.
 
 Source: publishers deposit their reference list on the Crossref work record
@@ -107,7 +107,6 @@ def main():
                 title=(item.get("title") or [""])[0],
                 authors=db.format_authors(item.get("author")),
                 pub_year=(item.get("issued", {}).get("date-parts") or [[None]])[0][0] or "",
-                language=item.get("language") or "",
             )
         db.set_scan_state(con, key, "done")
         with_doi = sum(1 for r in refs if r["ref_doi"])

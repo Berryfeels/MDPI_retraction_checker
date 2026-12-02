@@ -7,15 +7,14 @@ retracted papers (own retraction is out of scope: retracted articles are
 subtracted at scan time and never stored). This app only queries the local
 SQLite DB (db.py); Crossref is queried by the pipeline scripts.
 
-Board 1 — one row per (article, retracted reference), exactly 7 columns:
+Board 1 — one row per (article, retracted reference), exactly 6 columns:
   1 title of the article, linked to its page (https://doi.org/<article DOI>)
   2 author(s)
   3 publication year
-  4 language
-  5 retracted citation(s) from the bibliography, linked to the retracted
+  4 retracted citation from the bibliography, linked to the retracted
     paper's page (https://doi.org/<ref DOI>)
-  6 date of retraction (of the reference)
-  7 reason of retraction (Retraction Watch CSV)
+  5 date of retraction (of the reference)
+  6 reason of retraction (Retraction Watch CSV)
 
 Run:  streamlit run frontend.py                                  # uses validate.db
       streamlit run frontend.py -- --db ijerph_full_check.db     # full-journal results
@@ -51,7 +50,7 @@ def load_board(db_path):
     con = connect(db_path)
     df = pd.read_sql_query(
         """
-        SELECT a.doi, a.title, a.authors, a.pub_year, a.language,
+        SELECT a.doi, a.title, a.authors, a.pub_year,
                rr.ref_index, rr.ref_doi, rr.ref_title, rr.retraction_date, rr.reason
         FROM articles a
         JOIN retracted_refs rr ON rr.article_doi = a.doi
@@ -88,10 +87,9 @@ def board(df, title):
     show = out.rename(columns={
         "authors": "Authors",
         "pub_year": "Year",
-        "language": "Language",
         "retraction_date": "Retraction date",
         "reason": "Reason",
-    })[["Title", "Authors", "Year", "Language", "Retracted citation", "Retraction date", "Reason"]]
+    })[["Title", "Authors", "Year", "Retracted citation", "Retraction date", "Reason"]]
     # HTML table so the title / citation cells render as real links with their
     # text (st.dataframe LinkColumn would show the raw URL)
     st.markdown(show.to_html(index=False, escape=False), unsafe_allow_html=True)

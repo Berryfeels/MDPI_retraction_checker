@@ -10,18 +10,17 @@ locally — no per-article or per-reference API calls for the checking itself.
      from update-to (notice -> paper) and updated-by (paper <- notice).
   2. IJERPH scan with reference lists: issn:1660-4601, type:journal-article,
      sliced into calendar-year windows with a fresh cursor each (~80 requests).
-     select= includes 'reference' and 'language'.
 
 Subtraction of retracted articles happens in memory at scan time: any article
 whose own DOI is in the retracted set is skipped and never stored, so the
 articles table only ever contains non-retracted articles. Each remaining
 article's ref DOIs are intersected with the retracted set; only HITS are
 stored in retracted_refs (ref DOI/title + retraction date + RW reason), and
-the article's display fields (title, authors, year, language) are stored
+the article's display fields (title, authors, year) are stored
 flattened in articles — no raw JSON is cached.
 
 Result DB (default ijerph_full_check.db):
-  articles       non-retracted IJERPH articles (doi, title, authors, pub_year, language)
+  articles       non-retracted IJERPH articles (doi, title, authors, pub_year)
   retracted_refs only retracted hits (article_doi, ref_index, ref_doi, ref_title,
                  retraction_date, reason)
   retractions    global retracted-DOI lookup (reason/rw_url from the RW CSV)
@@ -77,8 +76,6 @@ def load_rw_reasons(src):
     return rw
 
 SELECT_RET = "DOI,update-to,updated-by,type"
-# NB: no `select` on the article scan — 'language' is not a valid select field,
-# and the full record (which includes the reference list anyway) is fetched.
 RET_TYPES = ("retraction", "withdrawal")
 
 
@@ -166,7 +163,6 @@ def scan_window(session, mailto, issn, from_date, until_date, con, retracted, st
                 title=(it.get("title") or [""])[0],
                 authors=db.format_authors(it.get("author")),
                 pub_year=(it.get("issued", {}).get("date-parts") or [[None]])[0][0] or "",
-                language=it.get("language") or "",
                 last_checked=date.today().isoformat(),
             )
             # in-memory cross-check: only retracted hits are stored

@@ -15,10 +15,8 @@ Crossref cannot provide:
 
 Usage:
     python db.py                          # create/upgrade validate.db
-    python db.py --load-csv mdpi_retracted.csv   # also import a check_retraction.py CSV
 """
 import argparse
-import csv
 import sqlite3
 import sys
 from datetime import date, datetime, timezone
@@ -134,26 +132,6 @@ def upsert_retraction(con, retracted_doi, notice_doi="", type="retraction",
         )
 
 
-def load_retractions_csv(con, csv_path):
-    """Import a CSV produced by check_retraction.py into the retractions table."""
-    n = 0
-    with open(csv_path, newline="", encoding="utf-8") as f:
-        for row in csv.DictReader(f):
-            upsert_retraction(
-                con,
-                retracted_doi=row.get("retracted_doi", ""),
-                notice_doi=row.get("notice_doi", ""),
-                type=row.get("type", "retraction"),
-                retraction_date=row.get("retraction_date", ""),
-                source=row.get("source", ""),
-                title=row.get("title", ""),
-                journal=row.get("journal", ""),
-                year=row.get("year", ""),
-            )
-            n += 1
-    return n
-
-
 def upsert_bibliography(con, article_doi, refs):
     """Replace the reference list of an article.
 
@@ -220,19 +198,10 @@ def get_scan_state(con, key, default=""):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--db", default=DEFAULT_DB, help=f"SQLite file (default {DEFAULT_DB})")
-    ap.add_argument("--load-csv", default="", help="optional check_retraction.py CSV to import")
     args = ap.parse_args()
 
     init_db(args.db)
     print(f"database ready: {args.db}", file=sys.stderr)
-
-    if args.load_csv:
-        con = connect(args.db)
-        n = load_retractions_csv(con, args.load_csv)
-        total = con.execute("SELECT COUNT(*) c FROM retractions").fetchone()["c"]
-        con.close()
-        print(f"imported {n} rows from {args.load_csv}; retractions table now has {total} rows",
-              file=sys.stderr)
 
 
 if __name__ == "__main__":

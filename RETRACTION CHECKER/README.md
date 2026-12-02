@@ -11,47 +11,25 @@ This project contains tools and scripts for validating MDPI - IJERPH (internatio
 ## Structure
 
 ### Frontend
-One pager with Streamlit Dashboard .
-Frontend dashboard shows two tables:
-- The frontend page shows 2 boards with lists of publications and their datas.
-- Datas shown for each publication, on a row, are in the order: label, title, author/s, date of pubblication, DOI, link to article's page
+One Streamlit page (`frontend.py`, reads the local `validate.db`):
+- Top of the main page: "Order by name (A–Z)" / "Order by date (newest first)" checkboxes on the left; "Add article MDPI URL or DOI" input + "Validate / add" button on the right.
+- Board 1 — flagged publications (red/orange). Row columns: label, title, author/s, publication year, DOI, link. Orange rows additionally show the retracted citation title(s) and a "retracted article" column linking to the retracted paper's page (https://doi.org/<ref DOI>).
+- Below the board: pipeline results (retractions table + bar chart).
+- Labels: red = the article itself is retracted; orange = a reference in its bibliography is retracted; green = clean. The label cell is color-coded.
 
+### Pipeline
+Crossref is the main data source; the Retraction Watch CSV (Crossref mirror on GitLab: https://gitlab.com/crossref/retraction-watch-data) provides the retraction reason.
 
-- The first board hosts only publications labeled as orange or red.
-- The second board hosts all publications. 
-- The colored labels indicate the level of legitimacy of the article and its citations as tested by the verification pipeline: the article itself has been retracted (red), a citation from the bibliography has been retracted (orange label), nothing retracted (green). In the boards they are shown as colored dots. 
-- Clicking with the mouse on a publication with yellow or red label opens a dropdown menu with the info about retraction provided by Retraction Watch as date of retraction, reason, journal ecc.. 
+- `full_journal_check.py` — bulk check of ALL IJERPH articles (~66,906): pulls the global retracted-DOI set from Crossref (`update-type:retraction`) and the journal records incl. reference lists, intersects them locally (no per-reference API calls), and writes labels + retracted-ref hits + Retraction Watch reasons into `ijerph_full_check.db`. Resumable via `scan_state`; `--apply-reasons-only` backfills reasons from the RW CSV without rescanning.
+- `export_slim.py` — exports `ijerph_slim.db`, the GitHub-sized result DB (DOIs, labels, dates, RW reasons only — no titles/authors/raw JSON).
+- `retrieve_bibliography.py` / `check_bibliography.py` — per-article pipeline for articles tracked in `validate.db` (added via the dashboard): fetch the reference list from Crossref, cross-check each ref DOI for retractions, set the orange label.
+- `check_retraction.py` — scans Crossref for MDPI (10.3390) retraction updates into `validate.db`; also provides the shared HTTP helper (`get`, `parts_to_date`) used by the other scripts.
+- `db.py` — SQLite schema + helpers.
 
-
-### Database (SQLite):
-- every article is inside the database with following metadatas:
-Label, Title, Author/s, Bibliograhy (all infos), its own DOI and the link to the article page on MDPI website and also a field that fills when articles of the bibliography are listed as retracted.
-When an article of the bibliography is found as retracted, the metadatas about retraction published on https://gitlab.com/crossref/retraction-watch-data/-/blob/main/retraction_watch.csv, at the repo page https://gitlab.com/crossref/retraction-watch-data, are copied in our database, connected to the article they are refered by in the bibliography.
-These data are necessery because, as explained at point 1 of Frontend paragraph, it should be possible to click on the article with a retracted paper in its bibliography (Table 1) to reveal the retraction infos. 
-
-### Engine: Verification Pipeline (refresh every 24h)
-*All MDPI articles are on Crossref
-Engine uses Crossref as main source of datas.
-Retraction Watch CSV on GitLabis used for retracted MDPI articles.
-
-
-- Check on retraction of MDPI articles
-- check on retraction of articles in the bibliography of MDPI articles
-
-#### Retraction of MDPI articles
-Rest API Crossref:
-- Query Crossref with 'update-type:retraction' and using saved 'from-index-date' (last check time and date) to define the chronological boundary.
-- update-type: retraction returns the retraction notice record, not the original paper. Inside the JSON response, look at the update-to array to find the DOI of the original retracted article.
-- If a retraction involve an article of MVPI, a call to Retraction Watch CSV on GitLab is done to fetch all the infos. 
-- The infos are copied in our database. 
-If article is not present in the Retraction Watch database, it gets signaled with a message in the table ("Not retrievable. Missing info on Retraction Watch CSV").
-
-#### Retraction of articles in the bibliography of a MDPI article
-MDPI XML → full bibliography with DOIs → Crossref update-type:retraction for detection → Retraction Watch CSV → retraction details for the dashboard dropdown.
-Note: if an article of the bibliography is not found, try searching by title and author. If ambiguation is present or article has not been found flag it as a note related to the MDPI article.
-
-
-Wonder: add notification system each time a new retraction is found?
+### Database (SQLite)
+- `ijerph_slim.db` (in this repo): the shareable result — `articles(doi, label, last_checked, reason)` and `retracted_refs(article_doi, ref_index, ref_doi, reason)`.
+- `validate.db` (local, gitignored): working DB for the dashboard — tracked articles, bibliographies, retractions, meta_cache.
+- `ijerph_full_check.db` (local, gitignored): full-journal working DB with raw Crossref records.
 
 ## Sources (both used and not)
 ### CROSSREF
@@ -91,14 +69,12 @@ Limits: only what journals have deposited; the license varies by article. I have
 
 #### Which service for which question
 - Does the DOI exist and are the metadata correct? ------------------ Crossref
-- Is the article retracted?						   ------------------ OpenAlex (and retraction data via Crossref)                      
-- Who is that author really?					   ------------------ OpenAlex (author ID), ORCID as a bonus                             
+- Is the article retracted?						   ------------------ OpenAlex (and retraction data via Crossref)                     
+- Who is that author really?					   ------------------ OpenAlex (author ID), ORCID as a bonus                            
 - Who cites this work, or what does it cite?       ------------------ OpenCitations, OpenAlex, Semantic Scholar
 - Is the title similar to another work?			   ------------------ Semantic Scholar (and string comparison)
 - Where is the full text?					       ------------------ Unpaywall, PMC  
 
 ## Deployment
-completo su GitHub.
-Database in SQLite-> Github repo
-Dashboard->Github pages
-Refresh verification -> Github Actions
+Code and the slim result DB (`ijerph_slim.db`) live in this GitHub repo.
+The dashboard runs locally: `streamlit run frontend.py` (uses the local, gitignored `validate.db`).

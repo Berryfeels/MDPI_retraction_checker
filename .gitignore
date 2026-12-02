@@ -2,5 +2,5 @@ __pycache__/
 *.pyc
 .DS_Store
 .vibe/
-ijerph_cache.db
 ijerph_full_check.db
+RETRACTION CHECKER/validate.db

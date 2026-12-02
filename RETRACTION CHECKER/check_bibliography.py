@@ -4,12 +4,11 @@ Cross-check the bibliography of tracked articles against Crossref, article by
 article, for retractions.
 
 Every unique ref_doi in the bibliography table is looked up in batches of 50
-(GET /works?filter=doi:...&select=DOI,title,container-title,issued,updated-by,
-update-to). A reference whose Crossref record carries an update of type
-retraction/withdrawal is stored in the retractions table (with the notice DOI,
-date and source) and its metadata in meta_cache. Afterwards
-db.relabel_articles() marks every article whose bibliography contains a
-retracted reference as ORANGE.
+(GET /works?filter=doi:...&select=DOI,updated-by,update-to). A reference whose
+Crossref record carries an update of type retraction/withdrawal is stored in
+the retractions lookup table (notice DOI, date, source). Afterwards every
+bibliography hit is written to retracted_refs (with retraction date and
+Retraction Watch reason) — that table is all the dashboard shows.
 
 Usage:
     python check_bibliography.py                      # all refs, via the Crossref API
@@ -18,7 +17,6 @@ Usage:
     python check_bibliography.py --types retraction,withdrawal
 """
 import argparse
-import json
 import sys
 from datetime import date
 from pathlib import Path
@@ -61,18 +59,16 @@ def check_refs_api(session, mailto, dois, types, con):
             "filter": ",".join(f"doi:{d}" for d in batch),
             "rows": 50,
             "mailto": mailto,
-            "select": "DOI,title,container-title,issued,updated-by,update-to,type",
+            "select": "DOI,updated-by,update-to,type",
         })
         for it in msg.get("items", []):
             doi = (it.get("DOI") or "").lower()
             if not doi:
                 continue
-            db.upsert_meta_cache(con, doi, json.dumps(it))
             for u in it.get("updated-by", []) or []:
                 if (u.get("type") or "").lower() not in types:
                     continue
                 d = cr.parts_to_date(u.get("updated", {}))
-                year = (it.get("issued", {}).get("date-parts") or [[None]])[0][0]
                 db.upsert_retraction(
                     con,
                     retracted_doi=doi,
@@ -80,9 +76,6 @@ def check_refs_api(session, mailto, dois, types, con):
                     type=u.get("type") or "retraction",
                     retraction_date=d.isoformat() if d else "",
                     source=u.get("source", ""),
-                    title=(it.get("title") or [""])[0],
-                    journal=(it.get("container-title") or [""])[0],
-                    year=str(year or ""),
                 )
                 retracted.add(doi)
         print(f"  checked {min(i + 50, len(todo))}/{len(todo)} ref DOIs, "
@@ -112,22 +105,32 @@ def main():
         session.headers["User-Agent"] = f"mdpi-biblio-check/1.0 (mailto:{args.mailto})"
         check_refs_api(session, args.mailto, dois, types, con)
 
-    # orange = a bibliography reference is retracted
-    db.relabel_articles(con, checked_date=date.today().isoformat())
-
-    rows = con.execute(
-        """SELECT b.article_doi, COUNT(*) AS n_refs,
-                  SUM(CASE WHEN r.retracted_doi IS NOT NULL THEN 1 ELSE 0 END) AS n_retracted,
-                  GROUP_CONCAT(CASE WHEN r.retracted_doi IS NOT NULL THEN b.ref_title END, ' | ') AS retracted_titles
-           FROM bibliography b LEFT JOIN retractions r ON r.retracted_doi = b.ref_doi
-           GROUP BY b.article_doi HAVING n_retracted > 0"""
+    # store the hits: bibliography refs whose DOI is in the retractions lookup,
+    # with retraction date + Retraction Watch reason attached
+    hits = con.execute(
+        """SELECT b.article_doi, b.ref_index, b.ref_doi, b.ref_title,
+                  COALESCE((SELECT MAX(r.retraction_date) FROM retractions r
+                            WHERE r.retracted_doi = b.ref_doi), '') AS retraction_date,
+                  COALESCE((SELECT r.reason FROM retractions r
+                            WHERE r.retracted_doi = b.ref_doi AND r.reason <> '' LIMIT 1), '') AS reason
+           FROM bibliography b
+           WHERE b.ref_doi IN (SELECT retracted_doi FROM retractions)"""
     ).fetchall()
-    for row in rows:
-        print(f"ORANGE {row['article_doi']}: {row['n_retracted']}/{row['n_refs']} references retracted",
-              file=sys.stderr)
-        print(f"    {row['retracted_titles']}", file=sys.stderr)
-    labels = {r["label"]: r["c"] for r in con.execute("SELECT label, COUNT(*) c FROM articles GROUP BY label")}
-    print("article labels now:", labels, file=sys.stderr)
+    by_article = {}
+    for h in hits:
+        by_article.setdefault(h["article_doi"], []).append(dict(h))
+    today = date.today().isoformat()
+    with con:
+        con.execute("UPDATE articles SET last_checked=? WHERE doi IN "
+                    "(SELECT DISTINCT article_doi FROM bibliography)", (today,))
+    for article_doi, hs in by_article.items():
+        db.upsert_retracted_refs(con, article_doi, hs)
+        titles = " | ".join(h["ref_title"] for h in hs)
+        print(f"{article_doi}: {len(hs)} retracted reference(s)", file=sys.stderr)
+        print(f"    {titles}", file=sys.stderr)
+    n_articles = con.execute("SELECT COUNT(DISTINCT article_doi) c FROM retracted_refs").fetchone()["c"]
+    n_refs = con.execute("SELECT COUNT(*) c FROM retracted_refs").fetchone()["c"]
+    print(f"retracted_refs now: {n_refs} hits across {n_articles} articles", file=sys.stderr)
     con.close()
 
 

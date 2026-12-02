@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-Export a GitHub-sized slim DB from the full-check DB.
+Export a GitHub-sized slim DB from a working DB.
 
-Keeps ONLY identifiers and check results — no titles, authors, journals,
-raw JSON or URLs:
+Keeps ONLY what the dashboard shows — no raw JSON, no staging bibliography,
+no retraction lookup table:
 
-  articles(doi, label, last_checked)           -- label: orange = retracted citation, green = clean
-  retracted_refs(article_doi, ref_index, ref_doi, reason)
+  articles(doi, title, authors, pub_year, language)
+  retracted_refs(article_doi, ref_index, ref_doi, ref_title, retraction_date, reason)
 
 Usage:
     python export_slim.py                        # ijerph_full_check.db -> ijerph_slim.db
@@ -18,19 +18,22 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import db
 
 SLIM_SCHEMA = """
 CREATE TABLE articles (
-    doi          TEXT PRIMARY KEY,
-    label        TEXT NOT NULL,
-    last_checked TEXT NOT NULL DEFAULT ''
+    doi      TEXT PRIMARY KEY,
+    title    TEXT NOT NULL DEFAULT '',
+    authors  TEXT NOT NULL DEFAULT '',
+    pub_year TEXT NOT NULL DEFAULT '',
+    language TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE retracted_refs (
-    article_doi  TEXT NOT NULL,               -- the IJERPH article citing it
-    ref_index    INTEGER NOT NULL,            -- position in the reference list
-    ref_doi      TEXT NOT NULL,               -- the retracted reference (DOI)
-    reason       TEXT NOT NULL DEFAULT '',    -- Retraction Watch reason
+    article_doi     TEXT NOT NULL,               -- the article citing it
+    ref_index       INTEGER NOT NULL,            -- position in the reference list
+    ref_doi         TEXT NOT NULL,               -- the retracted reference (DOI)
+    ref_title       TEXT NOT NULL DEFAULT '',
+    retraction_date TEXT NOT NULL DEFAULT '',    -- date of the retraction notice
+    reason          TEXT NOT NULL DEFAULT '',    -- Retraction Watch reason
     PRIMARY KEY (article_doi, ref_index)
 );
 """
@@ -51,22 +54,23 @@ def main():
 
     with out:
         out.executemany(
-            "INSERT INTO articles (doi, label, last_checked) VALUES (?, ?, ?)",
-            ((r["doi"], r["label"], r["last_checked"]) for r in src.execute(
-                "SELECT a.doi, a.label, a.last_checked FROM articles a")),
+            "INSERT INTO articles (doi, title, authors, pub_year, language) VALUES (?, ?, ?, ?, ?)",
+            ((r["doi"], r["title"], r["authors"], r["pub_year"], r["language"])
+             for r in src.execute("SELECT doi, title, authors, pub_year, language FROM articles")),
         )
         out.executemany(
-            "INSERT INTO retracted_refs (article_doi, ref_index, ref_doi, reason) VALUES (?, ?, ?, ?)",
-            ((r["article_doi"], r["ref_index"], r["ref_doi"], r["reason"]) for r in src.execute(
-                "SELECT article_doi, ref_index, ref_doi, reason FROM bibliography")),
+            "INSERT INTO retracted_refs (article_doi, ref_index, ref_doi, ref_title, retraction_date, reason) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            ((r["article_doi"], r["ref_index"], r["ref_doi"], r["ref_title"], r["retraction_date"], r["reason"])
+             for r in src.execute(
+                 "SELECT article_doi, ref_index, ref_doi, ref_title, retraction_date, reason FROM retracted_refs")),
         )
     n_a = out.execute("SELECT COUNT(*) FROM articles").fetchone()[0]
     n_r = out.execute("SELECT COUNT(*) FROM retracted_refs").fetchone()[0]
-    labels = {r[0]: r[1] for r in out.execute("SELECT label, COUNT(*) FROM articles GROUP BY label")}
     out.close()
     src.close()
     size = Path(args.out).stat().st_size
-    print(f"slim DB written: {args.out} ({size/1e6:.1f} MB) — articles: {n_a} {labels}, retracted_refs: {n_r}",
+    print(f"slim DB written: {args.out} ({size/1e6:.1f} MB) — articles: {n_a}, retracted_refs: {n_r}",
           file=sys.stderr)
 
 

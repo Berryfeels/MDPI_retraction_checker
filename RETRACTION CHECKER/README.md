@@ -11,22 +11,21 @@ This project contains tools and scripts for validating MDPI - IJERPH (internatio
 ### Frontend
 One Streamlit page (`frontend.py`, reads the local `validate.db`):
 - Top of the main page: "Order by name (A–Z)" / "Order by date (newest first)" checkboxes on the left; "Add article MDPI URL or DOI" input + "Validate / add" button on the right.
-- Board 1 — flagged publications (orange): articles with at least one retracted reference in their bibliography. Row columns: label, title, author/s, publication year, DOI, link. Orange rows additionally show the retracted citation title(s), the retraction reason(s) (Retraction Watch CSV) and a "retracted article" column linking to the retracted paper's page (https://doi.org/<ref DOI>).
-- Labels: orange = a reference in the bibliography is retracted; green = clean. The label cell is color-coded.
+- Board 1 — one row per (article, retracted reference), exactly 7 columns: title of the article (linked to https://doi.org/<article DOI>), author(s), publication year, language, retracted citation from the bibliography (linked to https://doi.org/<ref DOI>), date of retraction, reason of retraction (Retraction Watch CSV). No labels, no other columns.
 
 ### Pipeline
 Crossref is the main data source; the Retraction Watch CSV (Crossref mirror on GitLab: https://gitlab.com/crossref/retraction-watch-data) provides the retraction reason.
 
-- `full_journal_check.py` — bulk check of ALL IJERPH articles (~66,906): pulls the global retracted-DOI set from Crossref (`update-type:retraction`) and the journal records incl. reference lists, intersects them locally (no per-reference API calls), and writes labels + retracted-ref hits + Retraction Watch reasons into `ijerph_full_check.db`. Resumable via `scan_state`; `--apply-reasons-only` backfills reasons from the RW CSV without rescanning.
-- `export_slim.py` — exports `ijerph_slim.db`, the GitHub-sized result DB (DOIs, labels, dates, RW reasons only — no titles/authors/raw JSON).
-- `retrieve_bibliography.py` / `check_bibliography.py` — per-article pipeline for articles tracked in `validate.db` (added via the dashboard): fetch the reference list from Crossref, cross-check each ref DOI for retractions, set the orange label.
+- `full_journal_check.py` — bulk check of ALL IJERPH articles (~66,906): pulls the global retracted-DOI set from Crossref (`update-type:retraction`) and the journal records incl. reference lists, intersects them locally (no per-reference API calls). Retracted articles are subtracted in memory (never stored); each remaining article is stored with flattened fields (title, authors, year, language) and only its retracted-reference hits (ref DOI/title, retraction date, RW reason) go to `retracted_refs` in `ijerph_full_check.db`. Resumable via `scan_state`; `--apply-reasons-only` backfills reasons from the RW CSV without rescanning.
+- `export_slim.py` — exports `ijerph_slim.db`, the GitHub-sized result DB containing exactly what Board 1 shows (see below) — no raw JSON, no staging tables.
+- `retrieve_bibliography.py` / `check_bibliography.py` — per-article pipeline for articles tracked in `validate.db` (added via the dashboard): fetch the article metadata + reference list from Crossref, cross-check each ref DOI for retractions, write the hits to `retracted_refs`.
 - `crossref_api.py` — shared Crossref HTTP helper (`get`, `parts_to_date`) used by the scripts above.
 - `db.py` — SQLite schema + helpers. The `retractions` table is kept only as the retracted-DOI lookup for the bibliography cross-check.
 
 ### Database (SQLite)
-- `ijerph_slim.db` (in this repo): the shareable result — `articles(doi, label, last_checked)` and `retracted_refs(article_doi, ref_index, ref_doi, reason)`.
-- `validate.db` (local, gitignored): working DB for the dashboard — tracked articles, bibliographies, retractions, meta_cache.
-- `ijerph_full_check.db` (local, gitignored): full-journal working DB with raw Crossref records.
+- `ijerph_slim.db` (in this repo): the shareable result — `articles(doi, title, authors, pub_year, language)` and `retracted_refs(article_doi, ref_index, ref_doi, ref_title, retraction_date, reason)`. Nothing else is stored.
+- `validate.db` (local, gitignored): working DB for the dashboard — tracked articles, staging bibliographies, retracted-DOI lookup.
+- `ijerph_full_check.db` (local, gitignored): full-journal working DB (flattened article fields + hits + lookup).
 
 ## Sources (both used and not)
 ### CROSSREF

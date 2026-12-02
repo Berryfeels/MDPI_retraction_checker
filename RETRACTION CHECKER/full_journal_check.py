@@ -10,17 +10,22 @@ locally — no per-article or per-reference API calls for the checking itself.
      from update-to (notice -> paper) and updated-by (paper <- notice).
   2. IJERPH scan with reference lists: issn:1660-4601, type:journal-article,
      sliced into calendar-year windows with a fresh cursor each (~80 requests).
-     select= includes 'reference'. Each article's ref DOIs are intersected in
-     memory with the retracted set; only HITS are stored in bibliography, and
-     the article label is set: orange = >=1 retracted reference, green = clean.
-     (Whether an article is itself retracted is out of scope.)
+     select= includes 'reference' and 'language'.
+
+Subtraction of retracted articles happens in memory at scan time: any article
+whose own DOI is in the retracted set is skipped and never stored, so the
+articles table only ever contains non-retracted articles. Each remaining
+article's ref DOIs are intersected with the retracted set; only HITS are
+stored in retracted_refs (ref DOI/title + retraction date + RW reason), and
+the article's display fields (title, authors, year, language) are stored
+flattened in articles — no raw JSON is cached.
 
 Result DB (default ijerph_full_check.db):
-  meta_cache   article records with trimmed reference lists (DOI + title)
-  retractions  global retracted set with notice DOI / date / source
-  bibliography only retracted hits (article_doi, ref_index, ref_doi, ref_title)
-  articles     all IJERPH articles with their label
-  scan_state   resume bookkeeping
+  articles       non-retracted IJERPH articles (doi, title, authors, pub_year, language)
+  retracted_refs only retracted hits (article_doi, ref_index, ref_doi, ref_title,
+                 retraction_date, reason)
+  retractions    global retracted-DOI lookup (reason/rw_url from the RW CSV)
+  scan_state     resume bookkeeping
 
 Usage:
     python full_journal_check.py                    # full run, resumes via scan_state
@@ -28,7 +33,6 @@ Usage:
 """
 import argparse
 import csv
-import json
 import os
 import sys
 import tempfile
@@ -73,19 +77,22 @@ def load_rw_reasons(src):
     return rw
 
 SELECT_RET = "DOI,update-to,updated-by,type"
-SELECT_ART = ("DOI,title,author,issued,published,container-title,volume,issue,"
-              "page,article-number,type,URL,reference")
+# NB: no `select` on the article scan — 'language' is not a valid select field,
+# and the full record (which includes the reference list anyway) is fetched.
 RET_TYPES = ("retraction", "withdrawal")
 
 
 def pull_retracted_set(session, mailto, con, rw):
-    """Page all update-type:retraction records once; fill the retractions table
-    (reason/rw_url from the Retraction Watch CSV) and return the retracted DOIs."""
+    """Page all update-type:retraction records once; fill the retractions lookup
+    (reason/rw_url from the Retraction Watch CSV) and return
+    {retracted_doi: (retraction_date, reason)}."""
     key = "fullcheck:retracted_set"
     if db.get_scan_state(con, key) == "done":
         print("retracted set already pulled; loading from DB", file=sys.stderr)
-        return {r[0] for r in con.execute("SELECT DISTINCT retracted_doi FROM retractions")}
-    retracted = set()
+        return {r["retracted_doi"]: (r["retraction_date"], r["reason"])
+                for r in con.execute("SELECT retracted_doi, MAX(retraction_date) AS retraction_date, "
+                                     "MAX(reason) AS reason FROM retractions GROUP BY retracted_doi")}
+    retracted = {}
     params = {"filter": "update-type:retraction", "rows": 1000, "cursor": "*",
               "mailto": mailto, "select": SELECT_RET}
     n, total = 0, None
@@ -104,25 +111,10 @@ def pull_retracted_set(session, mailto, con, rw):
                 if (u.get("type") or "").lower() in RET_TYPES:
                     rd = (u.get("DOI") or "").lower()
                     if rd:
-                        retracted.add(rd)
-                        d = cr.parts_to_date(u.get("updated", {}))
-                        reason, rw_url = rw.get(rd, ("", ""))
-                        db.upsert_retraction(con, retracted_doi=rd, notice_doi=doi,
-                                             type=u.get("type") or "retraction",
-                                             retraction_date=d.isoformat() if d else "",
-                                             source=u.get("source", ""),
-                                             reason=reason, rw_url=rw_url)
+                        _add_retracted(con, retracted, rd, doi, u, rw)
             for u in it.get("updated-by", []) or []:
                 if (u.get("type") or "").lower() in RET_TYPES and doi:
-                    retracted.add(doi)
-                    d = cr.parts_to_date(u.get("updated", {}))
-                    reason, rw_url = rw.get(doi, ("", ""))
-                    db.upsert_retraction(con, retracted_doi=doi,
-                                         notice_doi=(u.get("DOI") or "").lower(),
-                                         type=u.get("type") or "retraction",
-                                         retraction_date=d.isoformat() if d else "",
-                                         source=u.get("source", ""),
-                                         reason=reason, rw_url=rw_url)
+                    _add_retracted(con, retracted, doi, (u.get("DOI") or "").lower(), u, rw)
         print(f"  retraction records {n}/{total}, retracted DOIs so far {len(retracted)}",
               file=sys.stderr)
         params["cursor"] = msg.get("next-cursor")
@@ -132,12 +124,23 @@ def pull_retracted_set(session, mailto, con, rw):
     return retracted
 
 
-def scan_window(session, mailto, issn, from_date, until_date, con, retracted, rw, stats):
-    """Page one year window of the journal; cache each article (trimmed refs),
-    cross-check its ref DOIs in memory, store only retracted hits, set label."""
+def _add_retracted(con, retracted, retracted_doi, notice_doi, u, rw):
+    d = cr.parts_to_date(u.get("updated", {}))
+    date_iso = d.isoformat() if d else ""
+    reason, rw_url = rw.get(retracted_doi, ("", ""))
+    db.upsert_retraction(con, retracted_doi=retracted_doi, notice_doi=notice_doi,
+                         type=u.get("type") or "retraction", retraction_date=date_iso,
+                         source=u.get("source", ""), reason=reason, rw_url=rw_url)
+    if retracted_doi not in retracted or date_iso > retracted[retracted_doi][0]:
+        retracted[retracted_doi] = (date_iso, reason)
+
+
+def scan_window(session, mailto, issn, from_date, until_date, con, retracted, stats):
+    """Page one year window of the journal; store each non-retracted article
+    (flattened fields) and only its retracted-reference hits."""
     params = {
         "filter": f"issn:{issn},type:journal-article,from-pub-date:{from_date},until-pub-date:{until_date}",
-        "rows": 1000, "cursor": "*", "mailto": mailto, "select": SELECT_ART,
+        "rows": 1000, "cursor": "*", "mailto": mailto,
     }
     total = None
     while True:
@@ -153,23 +156,25 @@ def scan_window(session, mailto, issn, from_date, until_date, con, retracted, rw
             if not doi:
                 continue
             stats["scanned"] += 1
+            if doi in retracted:
+                # subtraction of retracted articles: never stored
+                stats["skipped_retracted"] += 1
+                continue
             refs = it.get("reference") or []
-            # cache a trimmed reference list (DOI + title only) to keep the DB small
-            it["reference"] = [{"DOI": r.get("DOI"), "article-title": r.get("article-title")}
-                               for r in refs if isinstance(r, dict) and r.get("DOI")]
-            db.upsert_meta_cache(con, doi, json.dumps(it))
+            db.upsert_article(
+                con, doi,
+                title=(it.get("title") or [""])[0],
+                authors=db.format_authors(it.get("author")),
+                pub_year=(it.get("issued", {}).get("date-parts") or [[None]])[0][0] or "",
+                language=it.get("language") or "",
+                last_checked=date.today().isoformat(),
+            )
             # in-memory cross-check: only retracted hits are stored
-            hits = [(i, (r.get("DOI") or "").lower(), r.get("article-title") or "",
-                     rw.get((r.get("DOI") or "").lower(), ("", ""))[0])
+            hits = [{"ref_index": i, "ref_doi": rd, "ref_title": r.get("article-title") or "",
+                     "retraction_date": retracted[rd][0], "reason": retracted[rd][1]}
                     for i, r in enumerate(refs, 1)
-                    if isinstance(r, dict) and (r.get("DOI") or "").lower() in retracted]
-            label = "orange" if hits else "green"
-            db.upsert_article(con, doi, label=label, last_checked=date.today().isoformat())
-            db.upsert_bibliography(con, doi, [
-                {"ref_index": i, "ref_doi": rd, "ref_title": t, "ref_authors": "",
-                 "ref_year": "", "reason": reason}
-                for i, rd, t, reason in hits])
-            stats[label] += 1
+                    if isinstance(r, dict) and (rd := (r.get("DOI") or "").lower()) in retracted]
+            db.upsert_retracted_refs(con, doi, hits)
             stats["hits"] += len(hits)
         print(f"    scanned {stats['scanned']} articles (window total {total})", file=sys.stderr)
         params["cursor"] = msg.get("next-cursor")
@@ -201,11 +206,11 @@ def main():
             for doi, (reason, url) in rw.items():
                 con.execute("UPDATE retractions SET reason=?, rw_url=? WHERE retracted_doi=?",
                             (reason, url, doi))
-                con.execute("UPDATE bibliography SET reason=? WHERE ref_doi=?", (reason, doi))
+                con.execute("UPDATE retracted_refs SET reason=? WHERE ref_doi=?", (reason, doi))
         n_ret = con.execute("SELECT COUNT(*) c FROM retractions WHERE reason<>''").fetchone()["c"]
-        n_bib = con.execute("SELECT COUNT(*) c FROM bibliography WHERE reason<>''").fetchone()["c"]
+        n_ref = con.execute("SELECT COUNT(*) c FROM retracted_refs WHERE reason<>''").fetchone()["c"]
         con.close()
-        print(f"reasons applied: {n_ret} retraction rows, {n_bib} bibliography hits", file=sys.stderr)
+        print(f"reasons applied: {n_ret} retraction rows, {n_ref} retracted-ref hits", file=sys.stderr)
         return
 
     session = requests.Session()
@@ -214,20 +219,22 @@ def main():
     retracted = pull_retracted_set(session, args.mailto, con, rw)
     print(f"retracted DOI set ready: {len(retracted)} DOIs", file=sys.stderr)
 
-    stats = {"scanned": 0, "orange": 0, "green": 0, "hits": 0}
+    stats = {"scanned": 0, "skipped_retracted": 0, "hits": 0}
     for y in range(args.from_year, args.until_year + 1):
         key = f"fullcheck:{args.issn}:{y}"
         if not args.force and db.get_scan_state(con, key) == "done":
             print(f"skip {key} (done)", file=sys.stderr)
             continue
-        scan_window(session, args.mailto, args.issn, f"{y}-01-01", f"{y}-12-31", con, retracted, rw, stats)
+        scan_window(session, args.mailto, args.issn, f"{y}-01-01", f"{y}-12-31", con, retracted, stats)
         db.set_scan_state(con, key, "done")
 
-    labels = {r["label"]: r["c"] for r in con.execute("SELECT label, COUNT(*) c FROM articles GROUP BY label")}
-    n_bib = con.execute("SELECT COUNT(*) c FROM bibliography").fetchone()["c"]
-    print(f"done: {stats['scanned']} articles scanned this run; retracted ref hits stored: {n_bib}",
+    n_a = con.execute("SELECT COUNT(*) c FROM articles").fetchone()["c"]
+    n_ref = con.execute("SELECT COUNT(*) c FROM retracted_refs").fetchone()["c"]
+    n_flag = con.execute("SELECT COUNT(DISTINCT article_doi) c FROM retracted_refs").fetchone()["c"]
+    print(f"done: {stats['scanned']} scanned this run, {stats['skipped_retracted']} retracted articles skipped",
           file=sys.stderr)
-    print(f"article labels in {args.db}: {labels}", file=sys.stderr)
+    print(f"{args.db}: articles {n_a}, articles with retracted refs {n_flag}, retracted-ref hits {n_ref}",
+          file=sys.stderr)
     con.close()
 
 

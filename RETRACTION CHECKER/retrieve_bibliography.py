@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """
-Retrieve the bibliography (reference list) of each tracked article and store
-it in the bibliography table.
+Retrieve the bibliography (reference list) of each tracked article, store the
+article's display fields (title, authors, year, language) flattened in the
+articles table, and stage the reference list in the bibliography table for
+check_bibliography.py.
 
 Source: publishers deposit their reference list on the Crossref work record
 (GET /works?filter=doi:... -> message.reference[]); MDPI deposits its full
@@ -18,7 +20,6 @@ Usage:
     python retrieve_bibliography.py --db validate.db --force   # refetch even if done
 """
 import argparse
-import json
 import sys
 from pathlib import Path
 
@@ -41,7 +42,6 @@ def fetch_bibliography(session, mailto, doi):
         "filter": f"doi:{doi}",
         "rows": 1,
         "mailto": mailto,
-        "select": "DOI,title,author,issued,reference,container-title,type",
     })
     items = msg.get("items", [])
     if not items:
@@ -102,7 +102,13 @@ def main():
             continue
         db.upsert_bibliography(con, doi, refs)
         if item:
-            db.upsert_meta_cache(con, doi, json.dumps(item))
+            db.upsert_article(
+                con, doi,
+                title=(item.get("title") or [""])[0],
+                authors=db.format_authors(item.get("author")),
+                pub_year=(item.get("issued", {}).get("date-parts") or [[None]])[0][0] or "",
+                language=item.get("language") or "",
+            )
         db.set_scan_state(con, key, "done")
         with_doi = sum(1 for r in refs if r["ref_doi"])
         n_articles += 1

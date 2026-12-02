@@ -17,14 +17,13 @@ Crossref is the main data source; the Retraction Watch CSV (Crossref mirror on G
 
 - `full_journal_check.py` — bulk check of ALL IJERPH articles (~66,906): pulls the global retracted-DOI set from Crossref (`update-type:retraction`) and the journal records incl. reference lists, intersects them locally (no per-reference API calls). Retracted articles are subtracted in memory (never stored); each remaining article is stored with flattened fields (title, authors, year) and only its retracted-reference hits (ref DOI/title, retraction date, RW reason) go to `retracted_refs` in `ijerph_full_check.db`. Resumable via `scan_state`; `--apply-reasons-only` backfills reasons from the RW CSV without rescanning.
 - `export_slim.py` — exports `ijerph_slim.db`, the GitHub-sized result DB containing exactly what Board 1 shows (see below) — no raw JSON, no staging tables.
-- `retrieve_bibliography.py` / `check_bibliography.py` — per-article pipeline for articles tracked in `validate.db` (added via the dashboard): fetch the article metadata + reference list from Crossref, cross-check each ref DOI for retractions, write the hits to `retracted_refs`.
+- `retrieve_bibliography.py` / `check_bibliography.py` — per-article pipeline (default DB `ijerph_full_check.db`, `--doi` for a single article): fetch the article metadata + reference list from Crossref, cross-check each ref DOI for retractions, write the hits to `retracted_refs`.
 - `crossref_api.py` — shared Crossref HTTP helper (`get`, `parts_to_date`) used by the scripts above.
 - `db.py` — SQLite schema + helpers. The `retractions` table is kept only as the retracted-DOI lookup for the bibliography cross-check.
 
 ### Database (SQLite)
 - `ijerph_slim.db` (in this repo): the shareable result — `articles(doi, title, authors, pub_year)` and `retracted_refs(article_doi, ref_index, ref_doi, ref_title, retraction_date, reason)`. Nothing else is stored.
-- `validate.db` (local, gitignored): working DB for the dashboard — tracked articles, staging bibliographies, retracted-DOI lookup.
-- `ijerph_full_check.db` (local, gitignored): full-journal working DB (flattened article fields + hits + lookup).
+- `ijerph_full_check.db` (local, gitignored): the working DB — all non-retracted IJERPH articles (flattened fields), retracted-ref hits, staging bibliographies, retracted-DOI lookup. The dashboard and the pipeline default to it.
 
 ## Sources (both used and not)
 ### CROSSREF
@@ -72,4 +71,4 @@ Limits: only what journals have deposited; the license varies by article. I have
 
 ## Deployment
 Code and the slim result DB (`ijerph_slim.db`) live in this GitHub repo.
-The dashboard runs locally: `streamlit run frontend.py` (uses the local, gitignored `validate.db`).
+The dashboard runs locally: `streamlit run frontend.py` (uses the local, gitignored `ijerph_full_check.db`).

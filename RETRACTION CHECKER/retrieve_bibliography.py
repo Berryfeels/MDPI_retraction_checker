@@ -17,7 +17,7 @@ Usage:
     python retrieve_bibliography.py                        # all articles in the articles table
     python retrieve_bibliography.py --doi 10.3390/ijerph23121476
     python retrieve_bibliography.py --limit 10             # first N articles (testing)
-    python retrieve_bibliography.py --db validate.db --force   # refetch even if done
+    python retrieve_bibliography.py --db ijerph_full_check.db --force   # refetch even if done
 """
 import argparse
 import sys

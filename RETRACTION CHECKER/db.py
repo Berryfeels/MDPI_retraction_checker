@@ -21,7 +21,7 @@ stores only what the dashboard needs:
   - scan_state     : pipeline bookkeeping
 
 Usage:
-    python db.py                          # create/upgrade validate.db
+    python db.py                          # create/upgrade ijerph_full_check.db
 """
 import argparse
 import sqlite3
@@ -29,7 +29,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-DEFAULT_DB = str(Path(__file__).with_name("validate.db"))
+DEFAULT_DB = str(Path(__file__).with_name("ijerph_full_check.db"))
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS articles (

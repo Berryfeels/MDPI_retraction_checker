@@ -3,4 +3,3 @@ __pycache__/
 .DS_Store
 .vibe/
 ijerph_full_check.db
-RETRACTION CHECKER/validate.db

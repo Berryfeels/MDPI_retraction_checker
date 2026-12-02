@@ -18,12 +18,11 @@ Board 1 — one row per (article, retracted reference), exactly 6 columns:
 
 Run:  streamlit run frontend.py                                  # uses ijerph_full_check.db
       streamlit run frontend.py -- --db ijerph_slim.db          # the GitHub slim DB also works
-      VALIDATE_DB=validate.db streamlit run frontend.py          # env var to override
+      VALIDATE_DB=other.db streamlit run frontend.py             # env var to override
 """
 import html
 import os
 import sys
-from pathlib import Path
 
 import pandas as pd
 import streamlit as st
@@ -35,10 +34,7 @@ def _db_path():
     args = sys.argv[1:]
     if "--db" in args:
         return args[args.index("--db") + 1]
-    if os.environ.get("VALIDATE_DB"):
-        return os.environ["VALIDATE_DB"]
-    full = Path(__file__).with_name("ijerph_full_check.db")
-    return str(full) if full.exists() else DEFAULT_DB
+    return os.environ.get("VALIDATE_DB", DEFAULT_DB)
 
 
 DB_PATH = _db_path()

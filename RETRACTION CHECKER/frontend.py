@@ -7,8 +7,8 @@ retracted papers (own retraction is out of scope: retracted articles are
 subtracted at scan time and never stored). This app only queries the local
 SQLite DB (db.py); Crossref is queried by the pipeline scripts.
 
-Board 1 — a native st.dataframe (sortable/selectable columns, usable for
-graphs and filters), one row per (article, retracted reference), 6 columns:
+Board 1 — a native st.dataframe (sortable columns, usable for graphs and
+filters), one row per (article, retracted reference), 6 columns:
   1 Title — clickable link to https://doi.org/<article DOI> (the title is the
     link text: it rides in the URL fragment, extracted via LinkColumn
     display_text regex)
@@ -94,10 +94,8 @@ def board(df, title):
     show["Retraction date"] = pd.to_datetime(show["Retraction date"], errors="coerce").dt.date
     st.dataframe(
         show,
-        use_container_width=True,
+        width="stretch",
         hide_index=True,
-        on_select="rerun",
-        selection_mode="multi-row",
         column_config={
             "Title": st.column_config.LinkColumn("Title", display_text=r"#(.+)$", width="large"),
             "Retracted citation": st.column_config.LinkColumn(
@@ -122,6 +120,16 @@ def main():
 
     st.markdown("---")
     board(df, "Board 1 — articles citing retracted papers")
+
+    st.markdown("---")
+    st.subheader("Retracted citations by year of retraction")
+    years = pd.to_datetime(df["retraction_date"], errors="coerce").dt.year
+    by_year = years.dropna().astype(int).value_counts().sort_index()
+    by_year.index.name = "year"
+    if by_year.empty:
+        st.info("No retraction dates available.")
+    else:
+        st.bar_chart(by_year)
 
 
 if __name__ == "__main__":

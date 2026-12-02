@@ -10,7 +10,7 @@ This project contains tools and scripts for validating MDPI - IJERPH (internatio
 
 ### Frontend
 One Streamlit page (`frontend.py`, reads `ijerph_full_check.db` by default; `--db` / `VALIDATE_DB` to override):
-- Board 1 — one row per (article, retracted reference), exactly 6 columns: title of the article (linked to https://doi.org/<article DOI>), author(s), publication year, retracted citation from the bibliography (linked to https://doi.org/<ref DOI>), date of retraction, reason of retraction (Retraction Watch CSV). No labels, no other columns.
+- Board 1 — a native `st.dataframe` (sortable, multi-row selectable, usable for graphs/filters), one row per (article, retracted reference), exactly 6 columns: Title (clickable link to https://doi.org/<article DOI>, title shown as link text), Authors, Year, Retracted citation (clickable link to https://doi.org/<ref DOI>), Retraction date, Reason (Retraction Watch CSV). No labels, no other columns. Requires a recent Streamlit (tested on 1.68 — `python3 -m pip install -U streamlit`), because `LinkColumn(display_text=...)` needs >= 1.31.
 
 ### Pipeline
 Crossref is the main data source; the Retraction Watch CSV (Crossref mirror on GitLab: https://gitlab.com/crossref/retraction-watch-data) provides the retraction reason.

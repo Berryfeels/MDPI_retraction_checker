@@ -7,20 +7,21 @@ retracted papers (own retraction is out of scope: retracted articles are
 subtracted at scan time and never stored). This app only queries the local
 SQLite DB (db.py); Crossref is queried by the pipeline scripts.
 
-Board 1 — one row per (article, retracted reference), exactly 6 columns:
-  1 title of the article, linked to its page (https://doi.org/<article DOI>)
-  2 author(s)
-  3 publication year
-  4 retracted citation from the bibliography, linked to the retracted
-    paper's page (https://doi.org/<ref DOI>)
-  5 date of retraction (of the reference)
-  6 reason of retraction (Retraction Watch CSV)
+Board 1 — a native st.dataframe (sortable/selectable columns, usable for
+graphs and filters), one row per (article, retracted reference), 6 columns:
+  1 Title — clickable link to https://doi.org/<article DOI> (the title is the
+    link text: it rides in the URL fragment, extracted via LinkColumn
+    display_text regex)
+  2 Authors
+  3 Year
+  4 Retracted citation — clickable link to https://doi.org/<ref DOI>
+  5 Retraction date (of the reference)
+  6 Reason (Retraction Watch CSV)
 
 Run:  streamlit run frontend.py                                  # uses ijerph_full_check.db
       streamlit run frontend.py -- --db ijerph_slim.db          # the GitHub slim DB also works
       VALIDATE_DB=other.db streamlit run frontend.py             # env var to override
 """
-import html
 import os
 import sys
 
@@ -68,9 +69,12 @@ def load_counts(db_path):
     return tracked, flagged, hits
 
 
-def _link(doi, text):
-    text = html.escape(text or doi)
-    return f'<a href="https://doi.org/{html.escape(doi)}">{text}</a>'
+def _doi_link(doi, text):
+    """doi.org URL with the display text in the fragment; the LinkColumn
+    display_text regex extracts it, so the cell shows `text` as the link."""
+    base = f"https://doi.org/{doi}"
+    text = (text or "").replace("#", " ").strip()
+    return f"{base}#{text}" if text else base
 
 
 def board(df, title):
@@ -79,17 +83,29 @@ def board(df, title):
         st.info("Nothing here yet.")
         return
     out = df.copy()
-    out["Title"] = [_link(d, t) for d, t in zip(out["doi"], out["title"])]
-    out["Retracted citation"] = [_link(d, t) for d, t in zip(out["ref_doi"], out["ref_title"])]
+    out["Title"] = [_doi_link(d, t) for d, t in zip(out["doi"], out["title"].fillna(""))]
+    out["Retracted citation"] = [_doi_link(d, t) for d, t in zip(out["ref_doi"], out["ref_title"].fillna(""))]
     show = out.rename(columns={
         "authors": "Authors",
         "pub_year": "Year",
         "retraction_date": "Retraction date",
         "reason": "Reason",
     })[["Title", "Authors", "Year", "Retracted citation", "Retraction date", "Reason"]]
-    # HTML table so the title / citation cells render as real links with their
-    # text (st.dataframe LinkColumn would show the raw URL)
-    st.markdown(show.to_html(index=False, escape=False), unsafe_allow_html=True)
+    show["Retraction date"] = pd.to_datetime(show["Retraction date"], errors="coerce").dt.date
+    st.dataframe(
+        show,
+        use_container_width=True,
+        hide_index=True,
+        on_select="rerun",
+        selection_mode="multi-row",
+        column_config={
+            "Title": st.column_config.LinkColumn("Title", display_text=r"#(.+)$", width="large"),
+            "Retracted citation": st.column_config.LinkColumn(
+                "Retracted citation", display_text=r"#(.+)$", width="large"),
+            "Year": st.column_config.NumberColumn("Year"),
+            "Retraction date": st.column_config.DateColumn("Retraction date"),
+        },
+    )
 
 
 def main():

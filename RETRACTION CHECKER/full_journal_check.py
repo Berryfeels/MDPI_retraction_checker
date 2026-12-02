@@ -12,8 +12,8 @@ locally — no per-article or per-reference API calls for the checking itself.
      sliced into calendar-year windows with a fresh cursor each (~80 requests).
      select= includes 'reference'. Each article's ref DOIs are intersected in
      memory with the retracted set; only HITS are stored in bibliography, and
-     the article label is set: red = article itself retracted,
-     orange = >=1 retracted reference, green = clean.
+     the article label is set: orange = >=1 retracted reference, green = clean.
+     (Whether an article is itself retracted is out of scope.)
 
 Result DB (default ijerph_full_check.db):
   meta_cache   article records with trimmed reference lists (DOI + title)
@@ -39,7 +39,7 @@ import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import db
-import check_retraction as cr
+import crossref_api as cr
 
 MAILTO_DEFAULT = "berryfeels@gmail.com"
 E_ISSN = "1660-4601"   # IJERPH electronic ISSN (print ISSN 1661-7827 has 0 records)
@@ -163,7 +163,7 @@ def scan_window(session, mailto, issn, from_date, until_date, con, retracted, rw
                      rw.get((r.get("DOI") or "").lower(), ("", ""))[0])
                     for i, r in enumerate(refs, 1)
                     if isinstance(r, dict) and (r.get("DOI") or "").lower() in retracted]
-            label = "red" if doi in retracted else ("orange" if hits else "green")
+            label = "orange" if hits else "green"
             db.upsert_article(con, doi, label=label, last_checked=date.today().isoformat())
             db.upsert_bibliography(con, doi, [
                 {"ref_index": i, "ref_doi": rd, "ref_title": t, "ref_authors": "",
@@ -214,7 +214,7 @@ def main():
     retracted = pull_retracted_set(session, args.mailto, con, rw)
     print(f"retracted DOI set ready: {len(retracted)} DOIs", file=sys.stderr)
 
-    stats = {"scanned": 0, "red": 0, "orange": 0, "green": 0, "hits": 0}
+    stats = {"scanned": 0, "orange": 0, "green": 0, "hits": 0}
     for y in range(args.from_year, args.until_year + 1):
         key = f"fullcheck:{args.issn}:{y}"
         if not args.force and db.get_scan_state(con, key) == "done":

@@ -5,7 +5,7 @@ Export a GitHub-sized slim DB from the full-check DB.
 Keeps ONLY identifiers and check results — no titles, authors, journals,
 raw JSON or URLs:
 
-  articles(doi, label, last_checked, reason)   -- reason for retracted (red) articles
+  articles(doi, label, last_checked)           -- label: orange = retracted citation, green = clean
   retracted_refs(article_doi, ref_index, ref_doi, reason)
 
 Usage:
@@ -24,8 +24,7 @@ SLIM_SCHEMA = """
 CREATE TABLE articles (
     doi          TEXT PRIMARY KEY,
     label        TEXT NOT NULL,
-    last_checked TEXT NOT NULL DEFAULT '',
-    reason       TEXT NOT NULL DEFAULT ''   -- Retraction Watch reason (red articles)
+    last_checked TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE retracted_refs (
     article_doi  TEXT NOT NULL,               -- the IJERPH article citing it
@@ -52,12 +51,9 @@ def main():
 
     with out:
         out.executemany(
-            "INSERT INTO articles (doi, label, last_checked, reason) VALUES (?, ?, ?, ?)",
-            ((r["doi"], r["label"], r["last_checked"], r["reason"]) for r in src.execute(
-                """SELECT a.doi, a.label, a.last_checked,
-                          COALESCE((SELECT r.reason FROM retractions r
-                                    WHERE r.retracted_doi = a.doi AND r.reason <> '' LIMIT 1), '') AS reason
-                   FROM articles a""")),
+            "INSERT INTO articles (doi, label, last_checked) VALUES (?, ?, ?)",
+            ((r["doi"], r["label"], r["last_checked"]) for r in src.execute(
+                "SELECT a.doi, a.label, a.last_checked FROM articles a")),
         )
         out.executemany(
             "INSERT INTO retracted_refs (article_doi, ref_index, ref_doi, reason) VALUES (?, ?, ?, ?)",

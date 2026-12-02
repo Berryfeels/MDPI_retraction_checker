@@ -5,16 +5,16 @@ Streamlit dashboard for the MDPI article validation project.
 Reads the local SQLite database (db.py / validate.db). Crossref metadata is
 fetched by the pipeline and cached in meta_cache; this app only queries the DB.
 
-Boards (per README, top to bottom):
-  Board 1 — publications labeled red or orange (retracted article / retracted
-            citation). A publication that is itself retracted AND cites retracted
-            work is labeled red (red wins over orange) and appears exactly once.
-            Orange rows also show the retracted citation title(s);
-            the "retracted article" column links to the retracted paper's page
-            on Crossref (https://doi.org/<ref DOI>).
+Board (per README):
+  Board 1 — publications labeled orange, i.e. with at least one retracted
+            reference in their bibliography. Orange rows show the retracted
+            citation title(s) and retraction reason(s); the "retracted article"
+            column links to the retracted paper's page on Crossref
+            (https://doi.org/<ref DOI>).
   Rows show, in order: label, title, author/s, date of publication, DOI, link.
-Below the boards: pipeline results (all MDPI retractions found by
-check_retraction.py, prefix 10.3390).
+
+Only retracted bibliographies are tracked; whether an MDPI article is itself
+retracted is out of scope.
 
 Run:  streamlit run frontend.py                                  # uses validate.db
       streamlit run frontend.py -- --db ijerph_full_check.db     # full-journal results
@@ -43,44 +43,19 @@ init_db(DB_PATH)
 
 MDPI_DOI_RE = re.compile(r"10\.3390/[^\s\"'<>]+", re.IGNORECASE)
 
-LABEL_COLORS = {"red": "#ff4b4b", "orange": "#ff9f1c", "green": "#2ca02c"}
+LABEL_COLORS = {"orange": "#ff9f1c", "green": "#2ca02c"}
 
 
 @st.cache_data(ttl=300)
 def load_publications(db_path):
-    """All known publications: retracted papers (red) + tracked articles.
-
-    Retracted papers come from the retractions table (filled by
-    check_retraction.py); tracked articles from the articles table (added via
-    the sidebar or the pipeline). Metadata is enriched from meta_cache.
+    """All tracked articles with their label: orange = a bibliography
+    reference is retracted, otherwise the stored label (green).
+    Metadata is enriched from meta_cache.
     """
     con = connect(db_path)
-    red = pd.read_sql_query(
+    df = pd.read_sql_query(
         """
-        SELECT r.retracted_doi AS doi, 'red' AS label, r.retraction_date, r.source,
-               r.reason, r.rw_url, r.notice_doi, COALESCE(a.label_note, '') AS label_note,
-               COALESCE(NULLIF(r.title, ''), json_extract(c.raw_json, '$.title[0]')) AS title,
-               COALESCE(NULLIF(r.journal, ''), json_extract(c.raw_json, '$.container-title[0]')) AS journal,
-               CAST(COALESCE(NULLIF(r.year, ''), json_extract(c.raw_json, '$.issued.date-parts[0][0]')) AS TEXT) AS pub_year,
-               c.raw_json
-        FROM (
-            SELECT *, ROW_NUMBER() OVER (
-                PARTITION BY retracted_doi ORDER BY retraction_date DESC
-            ) AS rn
-            FROM retractions
-            WHERE retracted_doi LIKE '10.3390/%'
-        ) r
-        LEFT JOIN meta_cache c ON c.doi = r.retracted_doi
-        LEFT JOIN articles a ON a.doi = r.retracted_doi
-        WHERE r.rn = 1
-          AND r.retracted_doi NOT IN (SELECT doi FROM articles)
-        """,
-        con,
-    )
-    others = pd.read_sql_query(
-        """
-        SELECT a.doi, CASE WHEN a.doi IN (SELECT retracted_doi FROM retractions) THEN 'red'
-                          WHEN EXISTS(
+        SELECT a.doi, CASE WHEN EXISTS(
                    SELECT 1 FROM bibliography b JOIN retractions r
                      ON r.retracted_doi = b.ref_doi
                     WHERE b.article_doi = a.doi)
@@ -98,21 +73,13 @@ def load_publications(db_path):
                json_extract(c.raw_json, '$.title[0]') AS title,
                json_extract(c.raw_json, '$.container-title[0]') AS journal,
                CAST(json_extract(c.raw_json, '$.issued.date-parts[0][0]') AS TEXT) AS pub_year,
-               rd.retraction_date,
                c.raw_json
         FROM articles a
         LEFT JOIN meta_cache c ON c.doi = a.doi
-        LEFT JOIN (SELECT retracted_doi, MAX(retraction_date) AS retraction_date
-                     FROM retractions GROUP BY retracted_doi) rd
-          ON rd.retracted_doi = a.doi
         """,
         con,
     )
     con.close()
-    df = pd.concat([red, others], ignore_index=True)
-    # guarantee: one row per DOI — an article that is both retracted and has
-    # retracted citations is labeled red (CASE above) and shown only once
-    df = df.drop_duplicates(subset=["doi"], keep="first")
     if df.empty:
         return df
     df["authors"] = df["raw_json"].map(_authors_from_raw)
@@ -134,19 +101,15 @@ def _authors_from_raw(raw):
 
 
 @st.cache_data(ttl=300)
-def load_retractions(db_path):
-    """Everything the pipeline found (check_retraction.py, prefix 10.3390 = all MDPI)."""
+def load_retracted_ref_count(db_path):
+    """Number of retracted bibliography citations stored (bibliography hits)."""
     con = connect(db_path)
-    df = pd.read_sql_query(
-        "SELECT retracted_doi, notice_doi, type, retraction_date, source, title, "
-        "journal, year, reason, rw_url, fetched_at "
-        "FROM retractions WHERE retracted_doi LIKE '10.3390/%' "
-        "ORDER BY retraction_date DESC",
-        con,
-    )
+    n = con.execute(
+        "SELECT COUNT(*) c FROM bibliography b "
+        "WHERE b.ref_doi IN (SELECT retracted_doi FROM retractions)"
+    ).fetchone()["c"]
     con.close()
-    df["retraction_date"] = pd.to_datetime(df["retraction_date"], errors="coerce")
-    return df
+    return n
 
 
 def style_label(v):
@@ -163,7 +126,7 @@ def board(df, title):
     if df.empty:
         st.info("Nothing here yet.")
         return
-    extra = [c for c in ("journal", "retraction_date", "label_note", "retracted_refs",
+    extra = [c for c in ("journal", "label_note", "retracted_refs",
                          "retracted_reasons", "retracted_ref_link")
              if c in df]
     show = df[BOARD_COLS + extra].rename(columns={
@@ -187,10 +150,7 @@ def main():
     st.title("MDPI article validation")
 
     pubs = load_publications(DB_PATH)
-    retractions = load_retractions(DB_PATH)
-    # unified date for filtering/sorting: retraction date when present, else pub year
-    pubs["date"] = pd.to_datetime(pubs["retraction_date"], errors="coerce")
-    pubs["date"] = pubs["date"].fillna(pd.to_datetime(pubs["pub_year"], format="%Y", errors="coerce"))
+    pubs["date"] = pd.to_datetime(pubs["pub_year"], format="%Y", errors="coerce")
 
     left, right = st.columns([2, 1])
     with left:
@@ -225,26 +185,15 @@ def main():
         df = df.sort_values("title", key=lambda s: s.str.lower(), na_position="last")
     elif order_date:
         df = df.sort_values("date", ascending=False, na_position="last")
-    flagged = df[df["label"].isin(["red", "orange"])]
+    flagged = df[df["label"] == "orange"]
 
     c1, c2, c3 = st.columns(3)
     c1.metric("Publications tracked", len(pubs))
-    c2.metric("Flagged (red/orange)", len(flagged))
-    c3.metric("Retractions in DB", len(retractions))
+    c2.metric("Flagged (orange)", len(flagged))
+    c3.metric("Retracted citations found", load_retracted_ref_count(DB_PATH))
 
     st.markdown("---")
-    board(flagged, "Board 1 — flagged publications (red/orange)")
-
-    st.markdown("---")
-    st.subheader("Pipeline results — MDPI retractions, all journals (Crossref, prefix 10.3390)")
-    if retractions.empty:
-        st.info("retractions table is empty — run `python3 check_retraction.py`")
-    else:
-        since = st.date_input("From", retractions["retraction_date"].min(), key="pipeline_from")
-        mask = retractions["retraction_date"] >= pd.Timestamp(since)
-        st.bar_chart(retractions[mask].set_index("retraction_date").resample("ME").size())
-        st.dataframe(retractions[mask].sort_values("retraction_date", ascending=False),
-                     use_container_width=True, hide_index=True)
+    board(flagged, "Board 1 — publications with retracted bibliography (orange)")
 
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@ Design: Crossref stays the single source of truth for article metadata and is
 queried on demand (REST API, DOI as the key). This database stores only what
 Crossref cannot provide:
 
-  - articles      : the MDPI articles being validated + our label (red/orange/green)
+  - articles      : the MDPI articles being validated + our label (orange/green)
   - bibliography  : reference list of each article (from the MDPI JATS XML), keyed by DOI
   - retractions   : retraction records (Crossref update-type:retraction + details
                     copied from the Retraction Watch CSV)
@@ -28,7 +28,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS articles (
     doi          TEXT PRIMARY KEY,          -- lowercase, e.g. 10.3390/ijerph23121476
     mdpi_url     TEXT NOT NULL DEFAULT '',
-    label        TEXT NOT NULL DEFAULT 'green' CHECK (label IN ('red', 'orange', 'green')),
+    label        TEXT NOT NULL DEFAULT 'green' CHECK (label IN ('orange', 'green')),
     label_note   TEXT NOT NULL DEFAULT '',   -- e.g. "Not retrievable. Missing info on Retraction Watch CSV"
     last_checked TEXT NOT NULL DEFAULT '',   -- ISO date of last retraction scan
     created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
@@ -164,17 +164,13 @@ def upsert_meta_cache(con, doi, raw_json):
 
 
 def relabel_articles(con, checked_date=""):
-    """Set labels from the retractions table: red = article itself retracted,
-    orange = a citation in its bibliography is retracted (kept if not red)."""
+    """Set labels from the retractions table: orange = a citation in the
+    article's bibliography is retracted. (Whether the article itself is
+    retracted is out of scope for this project.)"""
     with con:
         con.execute(
-            "UPDATE articles SET label='red', last_checked=? "
-            "WHERE doi IN (SELECT retracted_doi FROM retractions)",
-            (checked_date,),
-        )
-        con.execute(
             "UPDATE articles SET label='orange', last_checked=? "
-            "WHERE label<>'red' AND doi IN ("
+            "WHERE doi IN ("
             "  SELECT article_doi FROM bibliography"
             "  WHERE ref_doi IN (SELECT retracted_doi FROM retractions))",
             (checked_date,),

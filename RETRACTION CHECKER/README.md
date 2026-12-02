@@ -4,18 +4,15 @@ Repository for the MDPI article validation project.
 
 ## Overview
 
-This project contains tools and scripts for validating MDPI - IJERPH (international journal environmental research and public health) articles against: 
-- Own retraction
-- retraction of papers in the bibliography (to avoid post-publishing false citations).
+This project contains tools and scripts for validating MDPI - IJERPH (international journal environmental research and public health) articles against retraction of papers in their bibliography (to avoid post-publishing false citations). Whether an article is itself retracted is out of scope.
 
 ## Structure
 
 ### Frontend
 One Streamlit page (`frontend.py`, reads the local `validate.db`):
 - Top of the main page: "Order by name (A–Z)" / "Order by date (newest first)" checkboxes on the left; "Add article MDPI URL or DOI" input + "Validate / add" button on the right.
-- Board 1 — flagged publications (red/orange). Row columns: label, title, author/s, publication year, DOI, link. Orange rows additionally show the retracted citation title(s) and a "retracted article" column linking to the retracted paper's page (https://doi.org/<ref DOI>).
-- Below the board: pipeline results (retractions table + bar chart).
-- Labels: red = the article itself is retracted; orange = a reference in its bibliography is retracted; green = clean. The label cell is color-coded.
+- Board 1 — flagged publications (orange): articles with at least one retracted reference in their bibliography. Row columns: label, title, author/s, publication year, DOI, link. Orange rows additionally show the retracted citation title(s), the retraction reason(s) (Retraction Watch CSV) and a "retracted article" column linking to the retracted paper's page (https://doi.org/<ref DOI>).
+- Labels: orange = a reference in the bibliography is retracted; green = clean. The label cell is color-coded.
 
 ### Pipeline
 Crossref is the main data source; the Retraction Watch CSV (Crossref mirror on GitLab: https://gitlab.com/crossref/retraction-watch-data) provides the retraction reason.
@@ -23,11 +20,11 @@ Crossref is the main data source; the Retraction Watch CSV (Crossref mirror on G
 - `full_journal_check.py` — bulk check of ALL IJERPH articles (~66,906): pulls the global retracted-DOI set from Crossref (`update-type:retraction`) and the journal records incl. reference lists, intersects them locally (no per-reference API calls), and writes labels + retracted-ref hits + Retraction Watch reasons into `ijerph_full_check.db`. Resumable via `scan_state`; `--apply-reasons-only` backfills reasons from the RW CSV without rescanning.
 - `export_slim.py` — exports `ijerph_slim.db`, the GitHub-sized result DB (DOIs, labels, dates, RW reasons only — no titles/authors/raw JSON).
 - `retrieve_bibliography.py` / `check_bibliography.py` — per-article pipeline for articles tracked in `validate.db` (added via the dashboard): fetch the reference list from Crossref, cross-check each ref DOI for retractions, set the orange label.
-- `check_retraction.py` — scans Crossref for MDPI (10.3390) retraction updates into `validate.db`; also provides the shared HTTP helper (`get`, `parts_to_date`) used by the other scripts.
-- `db.py` — SQLite schema + helpers.
+- `crossref_api.py` — shared Crossref HTTP helper (`get`, `parts_to_date`) used by the scripts above.
+- `db.py` — SQLite schema + helpers. The `retractions` table is kept only as the retracted-DOI lookup for the bibliography cross-check.
 
 ### Database (SQLite)
-- `ijerph_slim.db` (in this repo): the shareable result — `articles(doi, label, last_checked, reason)` and `retracted_refs(article_doi, ref_index, ref_doi, reason)`.
+- `ijerph_slim.db` (in this repo): the shareable result — `articles(doi, label, last_checked)` and `retracted_refs(article_doi, ref_index, ref_doi, reason)`.
 - `validate.db` (local, gitignored): working DB for the dashboard — tracked articles, bibliographies, retractions, meta_cache.
 - `ijerph_full_check.db` (local, gitignored): full-journal working DB with raw Crossref records.
 

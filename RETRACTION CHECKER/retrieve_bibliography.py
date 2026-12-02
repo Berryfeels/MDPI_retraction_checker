@@ -26,7 +26,7 @@ import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import db
-import check_retraction as cr
+import crossref_api as cr
 
 MAILTO_DEFAULT = "berryfeels@gmail.com"
 

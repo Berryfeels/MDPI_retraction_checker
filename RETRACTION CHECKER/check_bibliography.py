@@ -9,7 +9,7 @@ update-to). A reference whose Crossref record carries an update of type
 retraction/withdrawal is stored in the retractions table (with the notice DOI,
 date and source) and its metadata in meta_cache. Afterwards
 db.relabel_articles() marks every article whose bibliography contains a
-retracted reference as ORANGE (articles retracted themselves stay red).
+retracted reference as ORANGE.
 
 Usage:
     python check_bibliography.py                      # all refs, via the Crossref API
@@ -27,7 +27,7 @@ import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import db
-import check_retraction as cr
+import crossref_api as cr
 
 MAILTO_DEFAULT = "berryfeels@gmail.com"
 
@@ -112,7 +112,7 @@ def main():
         session.headers["User-Agent"] = f"mdpi-biblio-check/1.0 (mailto:{args.mailto})"
         check_refs_api(session, args.mailto, dois, types, con)
 
-    # red = article itself retracted, orange = a bibliography reference is retracted
+    # orange = a bibliography reference is retracted
     db.relabel_articles(con, checked_date=date.today().isoformat())
 
     rows = con.execute(

@@ -16,32 +16,33 @@ Board 1 — one row per (article, retracted reference), exactly 6 columns:
   5 date of retraction (of the reference)
   6 reason of retraction (Retraction Watch CSV)
 
-Run:  streamlit run frontend.py                                  # uses validate.db
-      streamlit run frontend.py -- --db ijerph_full_check.db     # full-journal results
-      VALIDATE_DB=ijerph_full_check.db streamlit run frontend.py # env var instead
+Run:  streamlit run frontend.py                                  # uses ijerph_full_check.db
+      streamlit run frontend.py -- --db ijerph_slim.db          # the GitHub slim DB also works
+      VALIDATE_DB=validate.db streamlit run frontend.py          # env var to override
 """
 import html
 import os
-import re
 import sys
+from pathlib import Path
 
 import pandas as pd
 import streamlit as st
 
-from db import DEFAULT_DB, connect, init_db, upsert_article
+from db import DEFAULT_DB, connect, init_db
 
 
 def _db_path():
     args = sys.argv[1:]
     if "--db" in args:
         return args[args.index("--db") + 1]
-    return os.environ.get("VALIDATE_DB", DEFAULT_DB)
+    if os.environ.get("VALIDATE_DB"):
+        return os.environ["VALIDATE_DB"]
+    full = Path(__file__).with_name("ijerph_full_check.db")
+    return str(full) if full.exists() else DEFAULT_DB
 
 
 DB_PATH = _db_path()
 init_db(DB_PATH)
-
-MDPI_DOI_RE = re.compile(r"10\.3390/[^\s\"'<>]+", re.IGNORECASE)
 
 
 @st.cache_data(ttl=300)
@@ -100,41 +101,6 @@ def main():
     st.title("MDPI article validation — retracted bibliographies")
 
     df = load_board(DB_PATH)
-    df["date"] = pd.to_datetime(df["retraction_date"], errors="coerce")
-    df["date"] = df["date"].fillna(pd.to_datetime(df["pub_year"], format="%Y", errors="coerce"))
-
-    left, right = st.columns([2, 1])
-    with left:
-        st.header("Order")
-        order_name = st.checkbox("Order by name (A–Z)")
-        order_date = st.checkbox("Order by date (newest first)")
-    with right:
-        raw = st.text_input("Add article MDPI URL or DOI",
-                            placeholder="https://www.mdpi.com/1660-4601/23/12/1476")
-        if st.button("Validate / add"):
-            doi = None
-            m = MDPI_DOI_RE.search(raw)
-            if m:
-                doi = m.group(0).lower().rstrip(".,);")
-            else:
-                mu = re.search(r"mdpi\.com/([^\s\"'<>?#]+)", raw, re.IGNORECASE)
-                if mu:
-                    doi = ("10.3390/" + mu.group(1)).lower().rstrip(".,);")
-            if not doi:
-                st.error("No DOI 10.3390/... or mdpi.com URL found in the input.")
-            else:
-                con = connect(DB_PATH)
-                upsert_article(con, doi)
-                con.close()
-                st.cache_data.clear()
-                st.success(f"Added {doi} — run retrieve_bibliography.py and check_bibliography.py "
-                           f"to fetch and check its bibliography")
-                st.rerun()
-
-    if order_name:
-        df = df.sort_values("title", key=lambda s: s.str.lower(), na_position="last")
-    elif order_date:
-        df = df.sort_values("date", ascending=False, na_position="last")
 
     tracked, flagged, hits = load_counts(DB_PATH)
     c1, c2, c3 = st.columns(3)

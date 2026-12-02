@@ -9,8 +9,7 @@ This project contains tools and scripts for validating MDPI - IJERPH (internatio
 ## Structure
 
 ### Frontend
-One Streamlit page (`frontend.py`, reads the local `validate.db`):
-- Top of the main page: "Order by name (A–Z)" / "Order by date (newest first)" checkboxes on the left; "Add article MDPI URL or DOI" input + "Validate / add" button on the right.
+One Streamlit page (`frontend.py`, reads `ijerph_full_check.db` by default; `--db` / `VALIDATE_DB` to override):
 - Board 1 — one row per (article, retracted reference), exactly 6 columns: title of the article (linked to https://doi.org/<article DOI>), author(s), publication year, retracted citation from the bibliography (linked to https://doi.org/<ref DOI>), date of retraction, reason of retraction (Retraction Watch CSV). No labels, no other columns.
 
 ### Pipeline

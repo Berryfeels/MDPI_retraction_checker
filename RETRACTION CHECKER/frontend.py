@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-Streamlit dashboard for the MDPI bibliography-retraction checker.
+Streamlit dashboard for the MDPI references-retraction checker.
 
-The project checks whether the bibliography of MDPI articles contains
+The project checks whether the references of MDPI articles contains
 retracted papers (own retraction is out of scope: retracted articles are
 subtracted at scan time and never stored). This app only queries the local
 SQLite DB (db.py); Crossref is queried by the pipeline scripts.
@@ -339,7 +339,7 @@ def inject_css():
 def main():
     st.set_page_config(page_title="MDPI retracted citation scanner", layout="wide")
     inject_css()
-    st.markdown('<div class="banner">Bibliographies citing retracted papers in IJERPH publications</div>',
+    st.markdown('<div class="banner">References citing retracted papers in IJERPH publications</div>',
                 unsafe_allow_html=True)
     st.markdown('<div class="tagline">filtered by year, author and reason — '
                 'and ranking of most retracted authors.</div>', unsafe_allow_html=True)
@@ -348,7 +348,7 @@ def main():
     c1, c2, c3 = st.columns(3)
     c1.metric("Publications tracked", tracked)
     pct = flagged / tracked * 100 if tracked else 0.0
-    c2.metric("With retracted bibliography", f"{flagged} ({pct:.1f}%)")
+    c2.metric("With retracted references", f"{flagged} ({pct:.1f}%)")
     c3.metric("Retracted citations found", hits)
 
     df = load_board(DB_PATH)
@@ -369,7 +369,7 @@ def main():
 
     st.markdown("---")
     st.caption(
-        f"Data sources: article metadata, bibliographies and "
+        f"Data sources: article metadata, references and "
         "retraction notices from the Crossref API; retraction reasons and retracted-paper authors from the "
         "Retraction Watch database (Crossref mirror on GitLab)."
     )

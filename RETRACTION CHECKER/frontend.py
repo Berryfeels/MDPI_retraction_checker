@@ -193,6 +193,50 @@ def rank_authors(author_lists, n=5):
     return out
 
 
+@st.cache_data(ttl=86400, show_spinner=False)
+def author_profile_urls(names):
+    """Resolve author names to official scholarly profile URLs via the OpenAlex
+    API (the Retraction Watch CSV has no author-profile links). Returns
+    {name: url}; names that cannot be resolved are simply absent."""
+    urls = {}
+    for name in names:
+        name = (name or "").strip()
+        if not name:
+            continue
+        try:
+            r = requests.get(
+                "https://api.openalex.org/authors",
+                params={"search": name, "per-page": 1},
+                timeout=15,
+            )
+            r.raise_for_status()
+            results = r.json().get("results") or []
+            if results:
+                urls[name] = results[0]["id"]  # e.g. https://openalex.org/A50...
+        except Exception:
+            continue
+    return urls
+
+
+def _profile_link(name, urls):
+    """Profile URL with the author name in the fragment; the LinkColumn
+    display_text regex extracts it, so the cell shows the name as the link
+    (same trick as _doi_link). Falls back to a web search for the profile."""
+    url = urls.get(name)
+    if not url:
+        url = "https://duckduckgo.com/?q=" + requests.utils.quote(f"{name} professor profile")
+    text = name.replace("#", " ").strip()
+    return f"{url}#{text}"
+
+
+def linkify_authors(rank_df):
+    """Turn the Author column of a ranking dataframe into profile links."""
+    out = rank_df.copy()
+    urls = author_profile_urls(sorted(out["Author"].unique()))
+    out["Author"] = [_profile_link(n, urls) for n in out["Author"]]
+    return out
+
+
 def year_chart(fdf, df_all, title):
     """Retracted citations per PUBLICATION year of the citing MDPI article (the
     board's Year field) on the FILTERED rows. The y axis is the percentage of
@@ -221,7 +265,6 @@ def year_chart(fdf, df_all, title):
             y=alt.Y("pct:Q", title="% of retracted citations", axis=alt.Axis(format=".0%")),
             color=alt.Color("count:Q", scale=alt.Scale(scheme="oranges"), legend=None),
             tooltip=[
-                alt.Tooltip("year:O", title="Publication year"),
                 alt.Tooltip("count:Q", title="Retracted citations"),
                 alt.Tooltip("annual_total:Q", title="Annual total (all rows)"),
                 alt.Tooltip("pct:Q", title="% of total", format=".1%"),
@@ -240,11 +283,13 @@ def author_ranks(df):
     r1, r2 = st.columns(2)
     cfg = {
         "Rank": st.column_config.NumberColumn("Rank"),
+        "Author": st.column_config.LinkColumn("Author", display_text=r"#(.+)$", width=220),
         "Retractions": st.column_config.NumberColumn("Retractions"),
     }
     with r1:
         st.subheader("Top 5 MDPI authors using retracted citations")
-        st.dataframe(rank_authors(df["authors"]), width="stretch", hide_index=True, column_config=cfg)
+        st.dataframe(linkify_authors(rank_authors(df["authors"])),
+                     width="stretch", hide_index=True, column_config=cfg)
     with r2:
         st.subheader("Top 5 retracted authors in citations")
         try:
@@ -254,15 +299,28 @@ def author_ranks(df):
             return
         ref_lists = df["ref_doi"].map(rw)
         if ref_lists.notna().any():
-            st.dataframe(rank_authors(ref_lists), width="stretch", hide_index=True, column_config=cfg)
+            st.dataframe(linkify_authors(rank_authors(ref_lists)),
+                         width="stretch", hide_index=True, column_config=cfg)
         else:
             st.info("No author data for the retracted citations in the Retraction Watch DB.")
 
 
-def board(df, title):
+def _filter_summary(df, active_filters, total_hits):
+    """Below the table, right-aligned: filtered row count and its share of all
+    retracted citations. Shown only when at least one filter is active."""
+    if active_filters and total_hits:
+        _, right = st.columns([3, 2])
+        with right:
+            pct = len(df) / total_hits * 100
+            st.caption(f"Filtered rows: **{len(df)}**")
+            st.caption(f"**{pct:.1f}%** of all {total_hits} retracted citations")
+
+
+def board(df, title, active_filters=(), total_hits=0):
     st.subheader(title)
     if df.empty:
         st.info("Nothing here yet.")
+        _filter_summary(df, active_filters, total_hits)
         return
     out = df.copy()
     out["Title"] = [_doi_link(d, t) for d, t in zip(out["doi"], out["title"].fillna(""))]
@@ -290,6 +348,7 @@ def board(df, title):
             "Reason": st.column_config.TextColumn("Reason", width=200),
         },
     )
+    _filter_summary(df, active_filters, total_hits)
 
 
 def inject_css():
@@ -367,7 +426,7 @@ def main():
         year_chart(fdf, df, chart_title)
 
     st.markdown("---")
-    board(fdf, "Articles citing retracted papers")
+    board(fdf, "Articles citing retracted papers", active, hits)
 
     author_ranks(df)
 

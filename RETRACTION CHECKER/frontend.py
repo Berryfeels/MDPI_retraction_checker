@@ -279,11 +279,15 @@ def board(df, title):
         width="stretch",
         hide_index=True,
         column_config={
-            "Title": st.column_config.LinkColumn("Title", display_text=r"#(.+)$", width="large"),
+            # Pixel widths sized for a max 1280px window: total 1120px, so the
+            # table never overflows (wide layout leaves ~1180px usable).
+            "Title": st.column_config.LinkColumn("Title", display_text=r"#(.+)$", width=280),
+            "Authors": st.column_config.TextColumn("Authors", width=180),
+            "Year": st.column_config.NumberColumn("Year", width=70),
             "Retracted citation": st.column_config.LinkColumn(
-                "Retracted citation", display_text=r"#(.+)$", width="large"),
-            "Year": st.column_config.NumberColumn("Year"),
-            "Retraction date": st.column_config.DateColumn("Retraction date"),
+                "Retracted citation", display_text=r"#(.+)$", width=280),
+            "Retraction date": st.column_config.DateColumn("Retraction date", width=110),
+            "Reason": st.column_config.TextColumn("Reason", width=200),
         },
     )
 
